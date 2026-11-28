@@ -83,11 +83,12 @@ codex
 ```
 
 ### 6. Ollama & Local Inference
-Zero-egress offline inference on CPU and NVIDIA/AMD GPU.
+Zero-egress offline inference on CPU and NVIDIA/AMD GPU (`127.0.0.1:11434`, Hermes pair `zoth-fast` + `zoth-model` kept resident, room for one more under `OLLAMA_MAX_LOADED_MODELS=2`).
 ```bash
-# Pull and execute a local model
-ollama run llama3.3:70b
-ollama run qwen2.5-coder:32b
+# Models installed on this box (see `ollama list`)
+ollama run zoth-fast          # Hermes router model, kept warm with keep_alive=-1
+ollama run qwen2.5:0.5b       # Tiny fallback, 397 MB
+ollama run hermes3-64k:latest # 8B 128K-context (4.7 GB: partly CPU-offloaded on 4 GB VRAM)
 ```
 
 ### 7. ComfyUI Diffusion Forge
