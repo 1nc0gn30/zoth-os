@@ -475,23 +475,51 @@ function buildSnapshot() {
   };
 }
 
-function sendJson(res, status, obj) {
+// Fleet hardening: loopback-only CORS reflection (never `*`), nosniff, and
+// explicit lengths on every JSON response.
+const RE_LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
+const RE_LOOPBACK_ORIGIN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
+function isLoopbackHost(req) {
+  const h = (req.headers.host || '').trim();
+  return !h || RE_LOOPBACK_HOST.test(h);
+}
+function loopbackCors(req, extra) {
+  const o = (req.headers.origin || '').trim();
+  if (o && RE_LOOPBACK_ORIGIN.test(o)) {
+    extra['Access-Control-Allow-Origin'] = o;
+    extra['Vary'] = 'Origin';
+  }
+  return extra;
+}
+
+function sendJson(res, status, obj, req) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type'
-  });
+  };
+  res.writeHead(status, req ? loopbackCors(req, headers) : headers);
   res.end(body);
 }
 
 function readJsonBody(req) {
+  // Bounded body: refuse past 1 MiB (drained, then {}) instead of buffering
+  // unbounded input. Invalid JSON keeps the historical {} contract.
+  const MAX_BODY_BYTES = 1024 * 1024;
   return new Promise((resolve) => {
     let raw = '';
-    req.on('data', (c) => { raw += c; });
+    let tooLarge = false;
+    req.on('data', (c) => {
+      if (tooLarge) return;
+      raw += c;
+      if (raw.length > MAX_BODY_BYTES) { tooLarge = true; raw = ''; }
+    });
     req.on('end', () => {
-      try { resolve(raw ? JSON.parse(raw) : {}); } catch (_e) { resolve({}); }
+      try { resolve(tooLarge || !raw ? {} : JSON.parse(raw)); } catch (_e) { resolve({}); }
     });
   });
 }
@@ -515,20 +543,27 @@ const MIME_TYPES = {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') {
-    return sendJson(res, 200, { ok: true });
+    return sendJson(res, 200, { ok: true }, req);
+  }
+  // Loopback-only host: the UI is consumed from this machine (the QEMU guest
+  // bridge posts outbound to 10.0.0.2 — unaffected). A foreign Host header
+  // means DNS-rebinding or a misdirected proxy: refuse loudly.
+  if (!isLoopbackHost(req)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('Forbidden host (loopback only)');
   }
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
 
   if (pathname === '/api/status' && req.method === 'GET') {
-    return sendJson(res, 200, buildSnapshot());
+    return sendJson(res, 200, buildSnapshot(), req);
   }
 
   // Live hardware telemetry (hwmon/coretemp). Reports real sensors or explicit nulls — never invented values.
   if (pathname === '/api/thermals' && req.method === 'GET') {
     const ceiling = Number(urlObj.searchParams.get('maxTemp')) || 76.0;
     const thermals = readHostHardwareThermals(ceiling);
-    return sendJson(res, 200, { ok: true, source: 'host-hwmon', host: os.hostname(), ...thermals });
+    return sendJson(res, 200, { ok: true, source: 'host-hwmon', host: os.hostname(), ...thermals }, req);
   }
 
   if (pathname === '/api/system-status' && req.method === 'GET') {
@@ -584,7 +619,7 @@ const server = http.createServer(async (req, res) => {
       daemons,
       peers: peerHealth,
       iso: { path: isoPath, present: fs.existsSync(isoPath) }
-    });
+    }, req);
   }
 
   if (pathname === '/api/pkg/pull' && req.method === 'POST') {
@@ -593,7 +628,7 @@ const server = http.createServer(async (req, res) => {
     const mode = body.mode === 'LUKS_PERSIST' ? 'LUKS_PERSIST' : 'RAM_TMPFS';
     const found = OPTIONAL_PULLABLE_TOOLS.find((t) => t.id === toolId);
     if (!found) {
-      return sendJson(res, 404, { ok: false, error: `Unknown optional tool: ${toolId}` });
+      return sendJson(res, 404, { ok: false, error: `Unknown optional tool: ${toolId}` }, req);
     }
     const state = loadState();
     state.pulledTools = state.pulledTools || {};
@@ -608,7 +643,7 @@ const server = http.createServer(async (req, res) => {
       toolId,
       mode,
       snapshot: buildSnapshot()
-    });
+    }, req);
   }
 
   if (pathname === '/api/pkg/purge' && req.method === 'POST') {
@@ -624,7 +659,7 @@ const server = http.createServer(async (req, res) => {
       action: 'PURGED',
       toolId,
       snapshot: buildSnapshot()
-    });
+    }, req);
   }
 
   if (pathname === '/api/daemons/toggle' && req.method === 'POST') {
@@ -632,7 +667,7 @@ const server = http.createServer(async (req, res) => {
     const daemonId = String(body.daemonId || '').trim();
     const found = ZOTHOS_DAEMONS.find((d) => d.id === daemonId);
     if (!found) {
-      return sendJson(res, 404, { ok: false, error: `Unknown daemon: ${daemonId}` });
+      return sendJson(res, 404, { ok: false, error: `Unknown daemon: ${daemonId}` }, req);
     }
     const state = loadState();
     state.daemonStates = state.daemonStates || {};
@@ -644,7 +679,7 @@ const server = http.createServer(async (req, res) => {
       daemonId,
       running: state.daemonStates[daemonId],
       snapshot: buildSnapshot()
-    });
+    }, req);
   }
 
   if (pathname === '/api/amnesia/toggle' && req.method === 'POST') {
@@ -668,21 +703,21 @@ const server = http.createServer(async (req, res) => {
         panicWiped: true,
         message: 'sdmem -fllv completed: All volatile RAM_TMPFS packages & session keys zeroed; MAC rotated.',
         snapshot: buildSnapshot()
-      });
+      }, req);
     }
 
     if (key === 'rotateMac') {
       const randBytes = crypto.randomBytes(3);
       state.amnesiaConfig.spoofedMac = `02:42:ac:${randBytes[0].toString(16).padStart(2, '0')}:${randBytes[1].toString(16).padStart(2, '0')}:${randBytes[2].toString(16).padStart(2, '0')}`;
       saveState(state);
-      return sendJson(res, 200, { ok: true, snapshot: buildSnapshot() });
+      return sendJson(res, 200, { ok: true, snapshot: buildSnapshot() }, req);
     }
 
     if (key in state.amnesiaConfig && typeof state.amnesiaConfig[key] === 'boolean') {
       state.amnesiaConfig[key] = !state.amnesiaConfig[key];
       saveState(state);
     }
-    return sendJson(res, 200, { ok: true, snapshot: buildSnapshot() });
+    return sendJson(res, 200, { ok: true, snapshot: buildSnapshot() }, req);
   }
 
   if (pathname === '/api/security/scan' && req.method === 'POST') {
@@ -735,7 +770,7 @@ const server = http.createServer(async (req, res) => {
       findings,
       shannonEntropyBits: Number(entropy.toFixed(2)),
       sealedEnvelope: `zoth-vault:v1:aes256gcm:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex').slice(0, 48)}…`
-    });
+    }, req);
   }
 
   // ---------------------------------------------------------------------------
@@ -821,7 +856,7 @@ const server = http.createServer(async (req, res) => {
       l1BlockHeight: sendBlk?.height || null,
       senderBalanceAfterVlr: sendBlk?.balanceAfterVlr ?? null,
       receiverBalanceAfterVlr: recvBlk?.balanceAfterVlr ?? null
-    });
+    }, req);
   }
 
   // ---------------------------------------------------------------------------
@@ -864,7 +899,7 @@ const server = http.createServer(async (req, res) => {
       afterSha256: afterHash,
       blake2b256: blake2bHash,
       sanitizedOutput: sanitized
-    });
+    }, req);
   }
 
   // ---------------------------------------------------------------------------
@@ -995,7 +1030,7 @@ const server = http.createServer(async (req, res) => {
       }
     } catch (_e) {}
 
-    return sendJson(res, 200, { ok: true, vaelor, civ, thermals });
+    return sendJson(res, 200, { ok: true, vaelor, civ, thermals }, req);
   }
 
   if (pathname === '/api/vaelor/dashboard' && req.method === 'GET') {
@@ -1048,7 +1083,7 @@ const server = http.createServer(async (req, res) => {
         vault: msigData?.vault || { id: 'msig_zoth_foundation', address: 'vlr1_multisig_corp_treasury', policy: '2-of-3', balanceVlr: 50000, signers: ['@1nc0gn30', '@zoth', '@sprig'] },
         proposals: msigData?.proposals || []
       }
-    });
+    }, req);
   }
 
   if (pathname === '/api/vaelor/mine' && req.method === 'POST') {
@@ -1072,7 +1107,7 @@ const server = http.createServer(async (req, res) => {
         reason: `CPU Package (${measuredC}°C) reached the absolute ${ABSOLUTE_PAUSE_C}°C pause guard. PoUW block refused to protect hardware (not overridable).`,
         absoluteGuard: { throttleC: ABSOLUTE_THROTTLE_C, pauseC: ABSOLUTE_PAUSE_C, measuredC },
         thermals: preThermals
-      });
+      }, req);
     }
 
     const inThrottleBand = measuredC !== null && measuredC > ABSOLUTE_THROTTLE_C;
@@ -1088,7 +1123,7 @@ const server = http.createServer(async (req, res) => {
         maxTempCeilingC: maxTempC,
         absoluteGuard: { throttleC: ABSOLUTE_THROTTLE_C, pauseC: ABSOLUTE_PAUSE_C, measuredC },
         thermals: preThermals
-      });
+      }, req);
     }
 
     if (preThermals.throttled && !body.force) {
@@ -1098,7 +1133,7 @@ const server = http.createServer(async (req, res) => {
         governorAction: 'PAUSED_COOLING_GUARD',
         reason: `CPU Package (${preThermals.packageTempC}°C) reached thermal ceiling (${maxTempC}°C). PoUW block paused to protect hardware.`,
         thermals: preThermals
-      });
+      }, req);
     }
 
     try {
@@ -1122,11 +1157,11 @@ const server = http.createServer(async (req, res) => {
           ...d,
           thermals: d.thermals || readHostHardwareThermals(maxTempC),
           brailleSeal: ['┌──[ED25519 SEAL]──┐', ...rows, '└──[RFC-8032 BFT]──┘'].join('\n')
-        });
+        }, req);
       }
     } catch (_e) {}
 
-    return sendJson(res, 503, { ok: false, error: 'Vaelor L1 RPC (:8140) unreachable' });
+    return sendJson(res, 503, { ok: false, error: 'Vaelor L1 RPC (:8140) unreachable' }, req);
   }
 
   if (pathname === '/api/vaelor/verify-block' && req.method === 'POST') {
@@ -1141,10 +1176,10 @@ const server = http.createServer(async (req, res) => {
       });
       if (resp.ok) {
         const d = await resp.json();
-        return sendJson(res, 200, d);
+        return sendJson(res, 200, d, req);
       }
     } catch (_e) {}
-    return sendJson(res, 404, { ok: false, error: 'Block not found on Vaelor L1' });
+    return sendJson(res, 404, { ok: false, error: 'Block not found on Vaelor L1' }, req);
   }
 
   if (pathname === '/api/vaelor/multisig' && req.method === 'POST') {
@@ -1158,10 +1193,10 @@ const server = http.createServer(async (req, res) => {
         signal: AbortSignal.timeout(3500)
       });
       if (resp.ok) {
-        return sendJson(res, 200, await resp.json());
+        return sendJson(res, 200, await resp.json(), req);
       }
     } catch (_e) {}
-    return sendJson(res, 400, { ok: false, error: 'Multisig action failed' });
+    return sendJson(res, 400, { ok: false, error: 'Multisig action failed' }, req);
   }
 
   // ---------------------------------------------------------------------------
@@ -1286,7 +1321,7 @@ const server = http.createServer(async (req, res) => {
         models: localModels
       },
       providers: AI_PROVIDERS
-    });
+    }, req);
   }
 
   // =========================================================================
@@ -1392,7 +1427,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/api/cot/state' && req.method === 'GET') {
-    return sendJson(res, 200, buildCotStats());
+    return sendJson(res, 200, buildCotStats(), req);
   }
 
   if (pathname === '/api/cot/pin' && req.method === 'POST') {
@@ -1412,7 +1447,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
     saveCotState();
-    return sendJson(res, 200, buildCotStats());
+    return sendJson(res, 200, buildCotStats(), req);
   }
 
   if (pathname === '/api/cot/clear' && req.method === 'POST') {
@@ -1443,7 +1478,7 @@ const server = http.createServer(async (req, res) => {
       }
     ];
     saveCotState();
-    return sendJson(res, 200, buildCotStats());
+    return sendJson(res, 200, buildCotStats(), req);
   }
 
   if (pathname === '/api/cot/recall' && req.method === 'POST') {
@@ -1463,7 +1498,7 @@ const server = http.createServer(async (req, res) => {
       matchedFacts,
       matchedNodes: matchedNodes.slice(-10),
       headHash: cotState.headHash
-    });
+    }, req);
   }
 
   if (pathname === '/api/agent/chat' && req.method === 'POST') {
@@ -1655,7 +1690,7 @@ const server = http.createServer(async (req, res) => {
               cotState.nodes = vmData.cotState.nodes || cotState.nodes;
               saveCotState();
             }
-            return sendJson(res, 200, vmData);
+            return sendJson(res, 200, vmData, req);
           }
         }
       } catch (_vmErr) {}
@@ -1740,7 +1775,7 @@ const server = http.createServer(async (req, res) => {
       cotNode: newCotNode,
       cotState: buildCotStats(),
       timestamp: nowIso
-    });
+    }, req);
   }
 
   // Connected Audio Output (Speakers / HDMI / Bluetooth) & Microphone STT State
@@ -1762,8 +1797,11 @@ const server = http.createServer(async (req, res) => {
   }
   ensureHostAudioDuplex();
 
+  // Audio device selectors flow into shell device flags — only bare tokens.
+  const RE_AUDIO_TARGET = /^[A-Za-z0-9_.:-]{1,64}$/;
   function playWavOnConnectedSpeakers(wavFilePath, sinkTarget) {
-    const target = sinkTarget || audioState.selectedSink || 'ALL';
+    const raw = sinkTarget || audioState.selectedSink || 'ALL';
+    const target = (typeof raw === 'string' && (raw === 'ALL' || RE_AUDIO_TARGET.test(raw))) ? raw : 'ALL';
     const env = { ...process.env, XDG_RUNTIME_DIR: '/run/user/1000' };
     let cmd = '';
     if (target === 'ALL') {
@@ -1818,7 +1856,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (!wavBuffer || wavBuffer.length < 100) {
-      return sendJson(res, 503, { ok: false, error: 'Kokoro ONNX server unreachable on :9394' });
+      return sendJson(res, 503, { ok: false, error: 'Kokoro ONNX server unreachable on :9394' }, req);
     }
 
     // Play on connected PipeWire / ALSA speakers so user hears Kokoro immediately
@@ -1848,7 +1886,7 @@ const server = http.createServer(async (req, res) => {
         const hr = await fetch('http://10.0.2.2:8145/api/audio/devices', { signal: AbortSignal.timeout(2500) });
         if (hr.ok) {
           const hd = await hr.json();
-          return sendJson(res, 200, hd);
+          return sendJson(res, 200, hd, req);
         }
       } catch (_e) {}
     }
@@ -1874,7 +1912,7 @@ const server = http.createServer(async (req, res) => {
       volumePct: audioState.volumePct,
       sinks,
       sources
-    });
+    }, req);
   }
 
   if (pathname === '/api/audio/select' && req.method === 'POST') {
@@ -1887,11 +1925,13 @@ const server = http.createServer(async (req, res) => {
           body: JSON.stringify({ ...body, _fromVm: true }),
           signal: AbortSignal.timeout(3000)
         });
-        if (hr.ok) return sendJson(res, 200, await hr.json());
+        if (hr.ok) return sendJson(res, 200, await hr.json(), req);
       } catch (_e) {}
     }
-    if (body.sink) audioState.selectedSink = String(body.sink);
-    if (body.source) audioState.selectedSource = String(body.source);
+    // Stored selectors stay token-clean too (defense in depth; the player
+    // re-validates at use).
+    if (body.sink && RE_AUDIO_TARGET.test(String(body.sink))) audioState.selectedSink = String(body.sink);
+    if (body.source && RE_AUDIO_TARGET.test(String(body.source))) audioState.selectedSource = String(body.source);
     if (body.volumePct !== undefined) {
       const vol = Math.max(10, Math.min(100, Number(body.volumePct) || 95));
       audioState.volumePct = vol;
@@ -1903,7 +1943,7 @@ const server = http.createServer(async (req, res) => {
       selectedSink: audioState.selectedSink,
       selectedSource: audioState.selectedSource,
       volumePct: audioState.volumePct
-    });
+    }, req);
   }
 
   if (pathname === '/api/audio/test-speaker' && req.method === 'POST') {
@@ -1916,7 +1956,7 @@ const server = http.createServer(async (req, res) => {
           body: JSON.stringify({ ...body, _fromVm: true }),
           signal: AbortSignal.timeout(8000)
         });
-        if (hr.ok) return sendJson(res, 200, await hr.json());
+        if (hr.ok) return sendJson(res, 200, await hr.json(), req);
       } catch (_e) {}
     }
     const sink = body.sink || audioState.selectedSink || 'ALL';
@@ -1936,7 +1976,7 @@ const server = http.createServer(async (req, res) => {
         playWavOnConnectedSpeakers(tmpWav, sink);
       }
     } catch (_e) {}
-    return sendJson(res, 200, { ok: true, sink, message: `Played Kokoro speaker check on sink [${sink}]` });
+    return sendJson(res, 200, { ok: true, sink, message: `Played Kokoro speaker check on sink [${sink}]` }, req);
   }
 
   if (pathname === '/api/audio/listen' && req.method === 'POST') {
@@ -1950,7 +1990,7 @@ const server = http.createServer(async (req, res) => {
           body: JSON.stringify({ ...body, _fromVm: true }),
           signal: AbortSignal.timeout(14000)
         });
-        if (hr.ok) return sendJson(res, 200, await hr.json());
+        if (hr.ok) return sendJson(res, 200, await hr.json(), req);
       } catch (_e) {}
     }
 
@@ -2022,7 +2062,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
       statusMessage: sttResult.transcript
         ? `Voice-to-Text captured (${sttResult.peakDb} dB): "${sttResult.transcript}"`
         : `Mic hardware captured ${durationSec}s @ ${sttResult.peakDb} dB (Speak louder into ALC3266 Mic or use WebSpeech)`
-    });
+    }, req);
   }
 
   // ---------------------------------------------------------------------------
@@ -2066,7 +2106,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
       isoSizeMb: fs.existsSync(isoPath) ? Number((fs.statSync(isoPath).size / (1024 * 1024)).toFixed(1)) : 35.0,
       initrdSizeMb: fs.existsSync(initrdPath) ? Number((fs.statSync(initrdPath).size / (1024 * 1024)).toFixed(2)) : 1.5,
       consoleTail
-    });
+    }, req);
   }
 
   if (pathname === '/api/vm/exec' && req.method === 'POST') {
@@ -2074,7 +2114,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
     const cmd = String(body.command || 'zoth-lite-pkg status').trim();
     const serialSock = '/tmp/zothos-lite-serial.sock';
     if (!fs.existsSync(serialSock)) {
-      return sendJson(res, 503, { ok: false, error: 'QEMU/KVM VM serial socket is offline.' });
+      return sendJson(res, 503, { ok: false, error: 'QEMU/KVM VM serial socket is offline.' }, req);
     }
     const output = await new Promise((resolve) => {
       let buf = '';
@@ -2095,7 +2135,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
       ok: true,
       command: cmd,
       output: output.replace(/\r/g, '').trim()
-    });
+    }, req);
   }
 
   // ---------------------------------------------------------------------------
@@ -2131,7 +2171,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         ok: false,
         launched: false,
         message: 'Native /usr/bin/konsole binary not found; using embedded Zoth Konsole PTY.'
-      });
+      }, req);
     }
 
     try {
@@ -2177,13 +2217,13 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         pid: child.pid,
         cwd: targetCwd,
         message: `[KDE KONSOLE 25.04] Spawned native window (PID ${child.pid}) at ${targetCwd} on DISPLAY=${process.env.DISPLAY || ':0'}`
-      });
+      }, req);
     } catch (err) {
       return sendJson(res, 200, {
         ok: false,
         launched: false,
         message: `Konsole launch error: ${err.message}`
-      });
+      }, req);
     }
   }
 
@@ -2252,7 +2292,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
       ok: true,
       token: lastToken,
       matches: sorted
-    });
+    }, req);
   }
 
   // ---------------------------------------------------------------------------
@@ -2300,7 +2340,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         });
         const cleaned = vmOut.replace(/\r/g, '').trim();
         if (cleaned) {
-          return sendJson(res, 200, { ok: true, command: rawCmd, output: `[KVM GUEST Linux 6.12 ttyS0]\n${cleaned}`, snapshot: snap });
+          return sendJson(res, 200, { ok: true, command: rawCmd, output: `[KVM GUEST Linux 6.12 ttyS0]\n${cleaned}`, snapshot: snap }, req);
         }
       }
       return sendJson(res, 200, {
@@ -2308,7 +2348,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         command: rawCmd,
         output: `[KVM GUEST Linux 6.12.107+deb13-amd64]\nLinux zothos-lite-ram 6.12.107+deb13-amd64 #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux\noverlayfs on / type overlay (rw,relatime,lowerdir=/mnt/lower,upperdir=/mnt/upper/upper,workdir=/mnt/upper/work)`,
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base === 'help' || base === 'commands' || base === '?') {
@@ -2341,7 +2381,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         '║  • zoth-hexstrike --audit    • zoth-vaelor-coldsign     • zoth-lite-pkg list ║',
         '╚══════════════════════════════════════════════════════════════════════════════╝'
       ].join('\n');
-      return sendJson(res, 200, { ok: true, command: rawCmd, output: out, cwd: global.zothTerminalCwd || __dirname, snapshot: snap });
+      return sendJson(res, 200, { ok: true, command: rawCmd, output: out, cwd: global.zothTerminalCwd || __dirname, snapshot: snap }, req);
     }
 
     if (base === 'zoth-cot' || base === 'cot') {
@@ -2375,7 +2415,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         ].join('\n')),
         '╚══════════════════════════════════════════════════════════════════════════════╝'
       ].join('\n');
-      return sendJson(res, 200, { ok: true, command: rawCmd, output: treeLines, cwd: global.zothTerminalCwd || __dirname, snapshot: snap });
+      return sendJson(res, 200, { ok: true, command: rawCmd, output: treeLines, cwd: global.zothTerminalCwd || __dirname, snapshot: snap }, req);
     }
 
     if (base === 'man' || base === 'docs') {
@@ -2445,7 +2485,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         '  • man zoth-promptmaster     • man zoth-vaelor-coldsign  • man zoth-neuro-stdp',
         '  • man zoth-webmcp-audit     • man zoth-tor-guard        • help'
       ].join('\n');
-      return sendJson(res, 200, { ok: true, command: rawCmd, output: page, snapshot: snap });
+      return sendJson(res, 200, { ok: true, command: rawCmd, output: page, snapshot: snap }, req);
     }
 
     if (base.startsWith('zoth-envguard')) {
@@ -2463,7 +2503,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Enclave Verdict  : ✓ ZERO CLEARTEXT SECRETS EXPOSED IN RAM'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base.startsWith('zoth-ghostbyte')) {
@@ -2479,7 +2519,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Enclave Verdict  : ✓ PAYLOAD SANITIZED FOR ANONYMOUS EGRESS'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base.startsWith('zoth-hexstrike')) {
@@ -2495,7 +2535,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Enclave Verdict  : ✓ HARDENED (0 ROP/GOT overwrite vectors exposed)'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base.startsWith('zoth-promptmaster')) {
@@ -2510,7 +2550,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Enclave Verdict  : ✓ DETERMINISTIC SYSTEM PROMPT BOUNDARY INTACT'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base.startsWith('zoth-vaelor-coldsign')) {
@@ -2525,7 +2565,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Braille Seal     : ⣿⣾⣽⣻⢿⡿⣟⣯⣷ RFC-8032 DETERMINISTIC BFT VERIFIED'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base.startsWith('zoth-neuro-stdp')) {
@@ -2540,7 +2580,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Top Recall #3    : [score=0.887 | stdp=1.19] Tor 9050/9040 nftables Zero-Egress Kill-Switch'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base.startsWith('zoth-webmcp-audit')) {
@@ -2554,7 +2594,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Enclave Verdict  : ✓ ZERO UNTRUSTED EXTERNAL WEBHOOKS OR SSRF VECTORS'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base.startsWith('zoth-tor-guard')) {
@@ -2569,7 +2609,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  • Circuit Path     : [VM RAM] ══⣿══▶ [Guard 185.220.101.4] ══⣿══▶ [Middle 198.98.56.14] ══⣿══▶ [Zoth L1]'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base === 'systemctl') {
@@ -2588,7 +2628,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
             command: rawCmd,
             output: `[systemctl] ${found.unit} (:${found.port}) -> ${st.daemonStates[found.id] ? 'ACTIVE (RUNNING IN RAM)' : 'STOPPED'}`,
             snapshot: nextSnap
-          });
+          }, req);
         }
       }
       const lines = snap.daemons.map(
@@ -2599,7 +2639,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         command: rawCmd,
         output: `▓▒░ ZOTHOS SOVEREIGN DAEMONS (${snap.daemons.filter((d) => d.running).length}/${snap.daemons.length} ACTIVE) ░▒▓\n${lines.join('\n')}`,
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base === 'zoth-lite-pkg') {
@@ -2612,7 +2652,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           command: rawCmd,
           output: `▓▒░ ZOTH-LITE-PKG ON-DEMAND CATALOG (${snap.optionalTools.filter((t) => t.pulled).length}/${snap.optionalTools.length} PULLED) ░▒▓\n${rows.join('\n')}`,
           snapshot: snap
-        });
+        }, req);
       }
       return sendJson(res, 200, {
         ok: true,
@@ -2625,7 +2665,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           `  • Ed25519 Manifest   : ${snap.manifestHash.slice(0, 40)}…`
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     if (base === 'zoth-rayban' || base === 'rayban') {
@@ -2642,7 +2682,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
             '  • Status           : 100% metadata-free in volatile RAM (/dev/shm/rayban-clean/)'
           ].join('\n'),
           snapshot: snap
-        });
+        }, req);
       }
       if (mode === '--voice-bridge') {
         return sendJson(res, 200, {
@@ -2656,7 +2696,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
             '  • Trigger Phrase   : Double-tap temple touchpad or say "Azoth, execute..."'
           ].join('\n'),
           snapshot: snap
-        });
+        }, req);
       }
       if (mode === '--dither-cam') {
         return sendJson(res, 200, {
@@ -2669,7 +2709,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
             '  • Output Path      : /dev/shm/rayban-clean/frame_bayer_1bit.png (RAM-only)'
           ].join('\n'),
           snapshot: snap
-        });
+        }, req);
       }
       return sendJson(res, 200, {
         ok: true,
@@ -2682,7 +2722,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           '  4. zoth-lite-pkg pull whisper-voice-cockpit   Pull full offline Whisper STT into RAM overlay'
         ].join('\n'),
         snapshot: snap
-      });
+      }, req);
     }
 
     // Real Live Bash + Kali Linux + Parrot OS + Python + Unix + KDE Konsole Executor
@@ -2745,7 +2785,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
               '  • Armed PATH: bin/kali-parrot-bin + zoth-cot + zoth-lite-pkg + zoth-rayban'
             ].join('\n'),
             snapshot: snap
-          });
+          }, req);
         } catch (err) {
           return sendJson(res, 200, {
             ok: true,
@@ -2755,7 +2795,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
             shortCwd: formatShortCwd(sessionObj.cwd),
             output: `konsole: ${err.message}`,
             snapshot: snap
-          });
+          }, req);
         }
       }
     }
@@ -2777,7 +2817,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           durationMs: Date.now() - startExecMs,
           output: `[cwd] -> ${sessionObj.cwd} (${formatShortCwd(sessionObj.cwd)})`,
           snapshot: snap
-        });
+        }, req);
       }
       return sendJson(res, 200, {
         ok: true,
@@ -2788,7 +2828,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         durationMs: Date.now() - startExecMs,
         output: `bash: cd: ${targetDir}: No such file or directory`,
         snapshot: snap
-      });
+      }, req);
     }
 
     const extraPath = [
@@ -2857,10 +2897,12 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
           const pwdMatch = stdoutBuf.match(/\n?__ZOTH_PWD__:([^\n]+):__END_PWD__\n?/);
           if (pwdMatch && pwdMatch[1]) {
             const newDir = pwdMatch[1].trim();
-            if (fs.existsSync(newDir)) {
-              sessionObj.cwd = newDir;
-              global.zothTerminalCwd = newDir;
-            }
+            try {
+              if (fs.statSync(newDir).isDirectory()) {
+                sessionObj.cwd = newDir;
+                global.zothTerminalCwd = newDir;
+              }
+            } catch (_e) { /* keep previous cwd */ }
             stdoutBuf = stdoutBuf.replace(pwdMatch[0], '');
           }
           // Strip ANSI escape sequences so 1-bit monochrome Konsole stays razor-sharp
@@ -2884,7 +2926,7 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
       durationMs: Date.now() - startExecMs,
       output: execResult.text,
       snapshot: snap
-    });
+    }, req);
   }
 
   if (pathname === '/api/terminal/interrupt' && req.method === 'POST') {
@@ -2896,18 +2938,18 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
         sess.activeChild.kill('SIGINT');
       } catch (_e) {}
       sess.activeChild = null;
-      return sendJson(res, 200, { ok: true, interrupted: true });
+      return sendJson(res, 200, { ok: true, interrupted: true }, req);
     }
-    return sendJson(res, 200, { ok: true, interrupted: false });
+    return sendJson(res, 200, { ok: true, interrupted: false }, req);
   }
 
   if (pathname === '/api/vm/reboot' && req.method === 'POST') {
     const launchScript = path.join(__dirname, 'vm', 'launch-vm.sh');
     try {
       spawn('bash', [launchScript], { detached: true, stdio: 'ignore' }).unref();
-      return sendJson(res, 200, { ok: true, message: 'Re-launching fresh amnesic QEMU/KVM VM instance...' });
+      return sendJson(res, 200, { ok: true, message: 'Re-launching fresh amnesic QEMU/KVM VM instance...' }, req);
     } catch (err) {
-      return sendJson(res, 500, { ok: false, error: err.message });
+      return sendJson(res, 500, { ok: false, error: err.message }, req);
     }
   }
 
@@ -2958,7 +3000,9 @@ print(json.dumps({"transcript": transcript, "peakDb": peak_db, "engine": engine}
     const content = fs.readFileSync(filePath);
     res.writeHead(200, {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'X-Frame-Options': 'SAMEORIGIN',
+      // No X-Frame-Options by fleet rule (breaks :3000 iframe embed);
+      // frame-ancestors governs embedding instead.
+      'Content-Security-Policy': "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
       'X-Content-Type-Options': 'nosniff'
     });
     res.end(content);

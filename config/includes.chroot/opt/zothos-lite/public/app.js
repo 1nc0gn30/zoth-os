@@ -155,6 +155,15 @@
   // =========================================================================
   // 2. AZOTH EMBODIED BRAILLE AGENT (MONOTONE E-INK)
   // =========================================================================
+  // Fleet XSS rule: external/operator strings (OpenRouter model ids, typed
+  // filter text, staged filenames, DAG text) are data, never markup.
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   const AZOTH_MOODS = {
     IDLE: {
       tag: 'READY',
@@ -451,7 +460,7 @@
               const val = `${pid}::${m}`;
               const isSel = pid === activeProvider && m === activeModel ? 'selected' : '';
               const star = pid === 'hermes' && m === 'deepseek-flash' ? ' ★ Recommended Cloud' : (pid === 'ollama' && m === 'qwen2.5-coder:7b' ? ' ★ Recommended Local' : '');
-              return `<option value="${val}" ${isSel}>[${prov.name}] ${m}${star}</option>`;
+              return `<option value="${esc(val)}" ${isSel}>[${esc(prov.name)}] ${esc(m)}${star}</option>`;
             })
             .join('');
           groups.push(`<optgroup label="${prov.name} (${filtered.length} models)">${optsHtml}</optgroup>`);
@@ -459,7 +468,7 @@
       }
 
       if (optionCount === 0) {
-        modelSelect.innerHTML = `<option value="">No models matching "${filterStr}"</option>`;
+        modelSelect.innerHTML = `<option value="">No models matching "${esc(filterStr)}"</option>`;
         if (visibleCountEl) visibleCountEl.textContent = '0';
         return;
       }
@@ -931,7 +940,7 @@
           .map(
             (f) => `
           <div style="display:flex; justify-content:space-between; padding:4px 8px; background:var(--bg-card-subtle); border:1px solid var(--border-bold); margin-bottom:4px; font-size:12px; font-family:var(--font-mono);">
-            <span>${f.name}</span>
+            <span>${esc(f.name)}</span>
             <span>${(f.size / 1024).toFixed(2)} KB</span>
           </div>`
           )
@@ -1526,7 +1535,7 @@
       if (metaDisplay) {
         const ramMb = ((currentImg.width * currentImg.height * 4) / (1024 * 1024)).toFixed(1);
         metaDisplay.innerHTML = `
-          <span><strong>File:</strong> ${imgName}</span>
+          <span><strong>File:</strong> ${esc(imgName)}</span>
           <span><strong>Res:</strong> ${currentImg.width} × ${currentImg.height}</span>
           <span><strong>RAM:</strong> ~${ramMb} MB</span>
           <span><strong>Mode:</strong> ${isBayerDither ? '1-Bit Bayer 8×8' : 'Standard'} · ${Math.round(scale * 100)}%</span>
@@ -1635,11 +1644,11 @@
           (n) => `
         <div style="background:var(--bg-card-subtle); border:1px solid var(--border-bold); padding:8px 10px; margin-bottom:6px;">
           <div style="display:flex; align-items:center; gap:6px; margin-bottom:2px;">
-            <strong style="font-family:var(--font-mono); font-size:11px;">${n.id}</strong>
-            <span style="font-family:var(--font-mono); font-size:9.5px; padding:1px 5px; background:#000; color:#F7F7F4; font-weight:700;">${n.tag}</span>
-            <span style="font-family:var(--font-mono); font-size:10px; color:var(--ink-muted);">sha256:${n.hash}</span>
+            <strong style="font-family:var(--font-mono); font-size:11px;">${esc(n.id)}</strong>
+            <span style="font-family:var(--font-mono); font-size:9.5px; padding:1px 5px; background:#000; color:#F7F7F4; font-weight:700;">${esc(n.tag)}</span>
+            <span style="font-family:var(--font-mono); font-size:10px; color:var(--ink-muted);">sha256:${esc(String(n.hash))}</span>
           </div>
-          <p style="font-size:12px; color:var(--ink-secondary); margin:0;">${n.text}</p>
+          <p style="font-size:12px; color:var(--ink-secondary); margin:0;">${esc(n.text)}</p>
         </div>`
         )
         .join('');
