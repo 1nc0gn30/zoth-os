@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# ==============================================================================
+#  ZOTH APPIMAGE MANAGER - list / install / remove / status over catalog.json
+#  Usage: zoth-appimage list | install <id> | remove <id> | status [<id>]
+# ==============================================================================
+set -euo pipefail
+
+if [[ -n "${APPIMAGES_REGISTRY:-}" ]]; then
+    REGISTRY="$APPIMAGES_REGISTRY"
+elif [[ -f /opt/zoth-appimages/catalog.json ]]; then
+    REGISTRY="/opt/zoth-appimages"
+else
+    HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+    REGISTRY="$HERE/opt/zoth-appimages"
+fi
+CATALOG="$REGISTRY/catalog.json"
+INSTALLER="$REGISTRY/scripts/install-appimage.sh"
+
+if [[ ! -f "$CATALOG" ]]; then
+    echo "[!] Registry catalog not found: $CATALOG" >&2
+    exit 1
+fi
+
+cmd="${1:-list}"
+arg="${2:-}"
+
+case "$cmd" in
+    list)
+        python3 - "$CATALOG" <<'PYEOF'
+import json, sys
+cat = json.load(open(sys.argv[1]))
+apps = cat.get('apps', {})
+print(f"{'ID':<18}{'NAME':<32}{'VERSION':<14}{'CATEGORY'}")
+print('-' * 78)
+for k in sorted(apps):
+    a = apps[k]
+    print(f"{a.get('id', k):<18}{a.get('name', ''):<32}{a.get('version', ''):<14}{a.get('category', '')}")
+PYEOF
+        ;;
+    install)
+        if [[ -z "$arg" ]]; then echo "Usage: $0 install <app_id>" >&2; exit 1; fi
+        exec bash "$INSTALLER" "$arg"
+        ;;
+    remove)
+        if [[ -z "$arg" ]]; then echo "Usage: $0 remove <app_id>" >&2; exit 1; fi
+        if [[ ! "$arg" =~ ^[A-Za-z0-9._-]+$ ]]; then echo "[!] Invalid app id." >&2; exit 1; fi
+        DESKTOP_NAME="$arg.desktop"
+        rm -f "${APPIMAGES_LAUNCH_DIR:-/usr/share/applications}/$DESKTOP_NAME" \
+              "${APPIMAGES_BIN_DIR:-/usr/local/bin}/$arg" 2>/dev/null || true
+        if [[ "${APPIMAGES_ALLOW_SUDO:-1}" == "1" ]]; then
+            sudo rm -f "/usr/share/applications/$DESKTOP_NAME" "/usr/local/bin/$arg" 2>/dev/null || true
+        fi
+        echo "[✓] Removed launcher entries for '$arg' (cached payloads in /opt/appimages kept)."
+        ;;
+    status)
+        python3 - "$CATALOG" "$arg" <<'PYEOF'
+import json, os, sys
+cat = json.load(open(sys.argv[1]))
+want = sys.argv[2] if len(sys.argv) > 2 else None
+apps = cat.get('apps', {})
+ids = [want] if want else sorted(apps)
+for k in ids:
+    a = apps.get(k)
+    if not a:
+        print(f"[!] '{k}' not in catalog.")
+        continue
+    import shutil
+    runner = (a.get('runner') or '').split()[0]
+    hit = os.path.isfile(runner) if '/' in runner else shutil.which(runner) is not None
+    print(f"{a.get('id', k):<18} {'INSTALLED' if hit else 'not-installed':<14} {runner}")
+PYEOF
+        ;;
+    *)
+        echo "Usage: $0 {list|install <id>|remove <id>|status [id]}" >&2
+        exit 1
+        ;;
+esac

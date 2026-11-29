@@ -27,13 +27,31 @@ This repository maintains verified AppImages, binaries, and desktop launchers fo
 
 ```bash
 # List available AppImages
-zoth appimage list
+zoth-appimage list
 
 # Install an AppImage and pin to Desktop
-zoth appimage install obsidian
-zoth appimage install burpsuite
-zoth appimage install caido
+zoth-appimage install obsidian
+zoth-appimage install burpsuite
+zoth-appimage install caido
 
-# Remove an AppImage
-zoth appimage remove obsidian
+# Check installed state
+zoth-appimage status
+zoth-appimage status obsidian
+
+# Remove an AppImage (launchers only; cached payloads in /opt/appimages kept)
+zoth-appimage remove obsidian
 ```
+
+## 🛡 Security model (audited #100)
+
+- The app id travels as `argv` and must match `^[A-Za-z0-9._-]+$` before
+  `sudo`, `python3`, `curl`, or the filesystem are touched — a quote-breakout
+  id exits 1 with zero privileged calls (covered by test).
+- Catalog fields that become root-owned paths (`id`, `filename`,
+  `desktop_name`, `icon`) are allowlisted (no `/`, no `..`); `.desktop`
+  fields must contain no newlines; runners must contain no command
+  substitution. A hostile catalog entry fails closed.
+- Downloads are HTTPS-only; `system:` entries pin the package name to the same
+  charset; archives extract with `--no-same-owner --no-same-permissions`.
+- `.desktop` files and `/usr/local/bin` launchers are staged via temp files +
+  `install(1)` — no catalog text ever enters a shell string.
