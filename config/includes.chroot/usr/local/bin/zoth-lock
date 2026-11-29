@@ -863,10 +863,10 @@ _LIVE_VIEW_HTML = """<!DOCTYPE html>
         <img id="live-img" src="/stream.mjpg" alt="Live Laptop Camera Stream over Tailscale" />
       </div>
       <div class="controls">
-        <button class="primary" id="btn-arm" onclick="toggleArm()">🛡️ Pause Auto-Alerts</button>
-        <button onclick="snapNow()">📸 Snap & Send to Signal</button>
-        <button onclick="lockNow()">🔒 Lock Laptop Screen</button>
-        <button onclick="reconnectStream()">🔄 Refresh Stream</button>
+        <button class="primary" id="btn-arm" data-action="toggle-arm">🛡️ Pause Auto-Alerts</button>
+        <button data-action="snap">📸 Snap & Send to Signal</button>
+        <button data-action="lock">🔒 Lock Laptop Screen</button>
+        <button data-action="reconnect">🔄 Refresh Stream</button>
       </div>
       <div id="toast">Tailscale private mesh verified. Streaming /dev/video0 live.</div>
     </div>
@@ -884,6 +884,18 @@ _LIVE_VIEW_HTML = """<!DOCTYPE html>
   </div>
 
 <script>
+function escHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
+document.addEventListener('click', function (ev) {
+  const el = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+  if (!el) return;
+  const a = el.getAttribute('data-action');
+  if (a === 'toggle-arm') toggleArm();
+  else if (a === 'snap') snapNow();
+  else if (a === 'lock') lockNow();
+  else if (a === 'reconnect') reconnectStream();
+});
 async function pollStatus() {
   try {
     const r = await fetch('/api/status');
@@ -905,8 +917,8 @@ async function pollStatus() {
     if (d.recent_photos && d.recent_photos.length) {
       box.innerHTML = d.recent_photos.map(p => `
         <a href="/captures/${encodeURIComponent(p)}" target="_blank">
-          <img src="/captures/${encodeURIComponent(p)}" alt="Sentry capture ${p}" loading="lazy" />
-          <div>${p.replace('sentry-', '').replace('.jpg', '')}</div>
+          <img src="/captures/${encodeURIComponent(p)}" alt="Sentry capture ${escHtml(p)}" loading="lazy" />
+          <div>${escHtml(p.replace('sentry-', '').replace('.jpg', ''))}</div>
         </a>
       `).join('');
     }
@@ -962,6 +974,17 @@ class TailscaleLiveSentryServer:
         class _Handler(BaseHTTPRequestHandler):
             def log_message(self, format, *args):
                 return
+
+            def end_headers(self):
+                # Fleet baseline on EVERY response (200/403/404/503 alike).
+                # No X-Frame-Options: would blank the :3000 studio iframe embed.
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
+                )
+                super().end_headers()
 
             def _check_access(self) -> bool:
                 client_ip = self.client_address[0]
@@ -2414,7 +2437,8 @@ def cmd_room_sentry(
     print("Zoth Room & Doorway Camera Sentry + Tailscale Live View")
     print(f"  mode:      {mode_desc}")
     print(f"  webcam:    {WEBCAM_DEV}")
-    print(f"  signal:    {SIGNAL_RECIPIENT}")
+    masked_recipient = (SIGNAL_RECIPIENT[:4] + "…" + SIGNAL_RECIPIENT[-2:]) if len(SIGNAL_RECIPIENT) > 6 else ("(unset)" if not SIGNAL_RECIPIENT else "•••")
+    print(f"  signal:    {masked_recipient}")
     print(f"  live view: {live_url}  (Tailscale private mesh only)")
     print(f"  captures:  {SENTRY_DIR}")
     if require_lock:
