@@ -47,7 +47,7 @@ fi
 
     # 1. Enforce AI environment ownership and symlinks
     log "Enforcing permissions on AI environment and core symlinks..."
-    chown -R zoth:zoth /opt/zothos-ai-env 2>/dev/null || true
+    chown -R "${ZOTH_USER}:${ZOTH_USER}" /opt/zothos-ai-env 2>/dev/null || true
     chmod 1777 /tmp 2>/dev/null || true
     ln -sf /usr/bin/batcat /usr/local/bin/bat 2>/dev/null || true
     ln -sf /usr/bin/fdfind /usr/local/bin/fd 2>/dev/null || true
@@ -75,7 +75,7 @@ fi
     if command -v ipfs >/dev/null 2>&1; then
         if [[ ! -d "${ZOTH_HOME}/.ipfs" ]]; then
             log "Initializing IPFS node..."
-            su - zoth -c "ipfs init" >> "$LOG" 2>&1 || true
+            su - "${ZOTH_USER}" -c "ipfs init" >> "$LOG" 2>&1 || true
         fi
     fi
 
@@ -91,7 +91,7 @@ fi
 
     # Mark firstboot as complete
     touch "$FLAG"
-    chown zoth:zoth "$FLAG" 2>/dev/null || true
+    chown "${ZOTH_USER}:${ZOTH_USER}" "$FLAG" 2>/dev/null || true
     log "First-boot provisioning completed successfully."
 
     # Final completion notification
