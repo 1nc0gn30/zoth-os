@@ -10,6 +10,13 @@ if [[ -z "$TOOL_ID" ]]; then
     exit 1
 fi
 
+# P0: the id travels as argv and must match this charset before python3, apt,
+# sudo, curl, or the network are ever touched. Anything else exits 1.
+if [[ ! "$TOOL_ID" =~ ^[A-Za-z0-9._+-]+$ ]] || [[ "$TOOL_ID" == -* ]]; then
+    echo "[!] Invalid tool id '$TOOL_ID' (allowed: A–Z a–z 0–9 . _ + -, no leading dash)." >&2
+    exit 1
+fi
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INDEX_FILE="$HERE/manifests/index.json"
 
@@ -19,25 +26,29 @@ YELLOW="\e[1;33m"
 RED="\e[1;31m"
 RESET="\e[0m"
 
-# Look up tool in index.json using python3
-TOOL_INFO=$(python3 -c "
+# argv-pinned lookup: the id never enters the python source string.
+TOOL_INFO=$(python3 - "$INDEX_FILE" "$TOOL_ID" <<'PYEOF'
 import json, sys
-with open('$INDEX_FILE') as f:
+with open(sys.argv[1]) as f:
     idx = json.load(f)
-tool = idx['tools'].get('$TOOL_ID')
+tools = idx.get('tools', {})
+tool = tools.get(sys.argv[2])
 if not tool:
     # search by pkg name
-    for t in idx['tools'].values():
-        if t['pkg'] == '$TOOL_ID':
+    for t in tools.values():
+        if t.get('pkg') == sys.argv[2]:
             tool = t
             break
 if tool:
-    print(f\"{tool['id']}|{tool['pkg']}|{tool['type']}|{tool['desc']}\")
+    print("|".join(str(tool.get(k, "")) for k in ("id", "pkg", "type", "desc")))
 else:
     print('NOT_FOUND')
-")
+PYEOF
+)
 
 if [[ "$TOOL_INFO" == "NOT_FOUND" ]]; then
+    # Fail-closed direct-apt path: the id already passed the charset gate
+    # above (no leading dash, so no apt option injection).
     echo -e "${YELLOW}[*] '$TOOL_ID' not in curated index. Attempting direct apt install...${RESET}"
     sudo apt-get update -y
     sudo apt-get install -y "$TOOL_ID"
@@ -45,20 +56,36 @@ if [[ "$TOOL_INFO" == "NOT_FOUND" ]]; then
 fi
 
 IFS="|" read -r ID PKG TYPE DESC <<< "$TOOL_INFO"
+
+# Index-integrity allowlists: these values reach sudo/apt/pip/npm/curl, so a
+# hostile or typo'd index entry fails closed instead of executing.
+if [[ ! "$ID" =~ ^[A-Za-z0-9._+-]+$ ]] || [[ ! "$PKG" =~ ^[A-Za-z0-9._+-]+$ ]] || [[ "$PKG" == -* ]]; then
+    echo -e "${RED}[!] Index entry has unsafe id/pkg ('$ID'/'$PKG') — refusing.${RESET}"
+    exit 1
+fi
+case "$TYPE" in
+    apt|pip|npm|binary|binary_or_apt|cargo_or_apt|pip_or_apt|go_or_apt|apt_or_appimage|script) ;;
+    *) echo -e "${RED}[!] Unknown install type '$TYPE' for '$ID' — refusing.${RESET}"; exit 1 ;;
+esac
+
 echo -e "${CYAN}[+] Installing $ID (${DESC})...${RESET}"
 
 case "$TYPE" in
-    apt)
+    apt|go_or_apt|apt_or_appimage)
         sudo apt-get update -y
         sudo apt-get install -y "$PKG"
         ;;
-    pip)
-        pip install --upgrade --break-system-packages "$PKG" 2>/dev/null || pip install --upgrade "$PKG"
+    pip|pip_or_apt)
+        if [[ "$TYPE" == "pip_or_apt" ]] && sudo apt-get install -y "$PKG" 2>/dev/null; then
+            echo -e "${GREEN}[✓] Installed $ID via apt.${RESET}"
+        else
+            pip install --upgrade --break-system-packages "$PKG" 2>/dev/null || pip install --upgrade "$PKG"
+        fi
         ;;
     npm)
         sudo npm install -g "$PKG"
         ;;
-    binary|binary_or_apt|cargo_or_apt|pip_or_apt)
+    binary|binary_or_apt|cargo_or_apt)
         # Try apt first, fall back to specialized method
         if sudo apt-get install -y "$PKG" 2>/dev/null; then
             echo -e "${GREEN}[✓] Installed $ID via apt.${RESET}"
@@ -100,9 +127,6 @@ case "$TYPE" in
                 echo -e "${YELLOW}[*] Custom script installation for $ID${RESET}"
                 ;;
         esac
-        ;;
-    *)
-        sudo apt-get install -y "$PKG"
         ;;
 esac
 

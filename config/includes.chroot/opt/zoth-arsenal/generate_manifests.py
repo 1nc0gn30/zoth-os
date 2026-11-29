@@ -198,6 +198,22 @@ SUITES = {
 os.makedirs("manifests", exist_ok=True)
 os.makedirs("suites", exist_ok=True)
 
+# Fail-fast integrity gate: every id/pkg that reaches sudo/apt/pip/npm
+# through install-tool.sh must match the installer's allowlist, and every
+# type must be a handled type. (Suite lists derive from the same tags, so
+# suite refs resolve by construction.)
+import re
+_SAFE_ID = re.compile(r"^[A-Za-z0-9._+-]+$")
+_SAFE_PKG = re.compile(r"^[A-Za-z0-9._+-]+$")
+_KNOWN_TYPES = {"apt", "pip", "npm", "binary", "binary_or_apt", "cargo_or_apt",
+                "pip_or_apt", "go_or_apt", "apt_or_appimage", "script"}
+for _cat_id, _cat in CATEGORIES.items():
+    for _t in _cat["tools"]:
+        assert _SAFE_ID.match(_t["id"]) and not _t["id"].startswith("-"), f"bad id: {_t['id']}"
+        assert _SAFE_PKG.match(_t["pkg"]) and not _t["pkg"].startswith("-"), f"bad pkg: {_t['id']}"
+        assert _t["type"] in _KNOWN_TYPES, f"bad type {_t['type']}: {_t['id']}"
+        assert "\n" not in _t["desc"], f"newline desc: {_t['id']}"
+
 # Write per-category JSON
 for cat_id, cat_data in CATEGORIES.items():
     with open(f"manifests/{cat_id}.json", "w") as f:
@@ -212,8 +228,8 @@ for cat_id, cat_data in CATEGORIES.items():
         all_tools[tool["id"]] = tool
 
 index_data = {
-    "version": "1.0.0",
-    "updated": "2026-09-23",
+    "version": "1.1.0",
+    "updated": "2026-11-29",
     "categories": {cat_id: {"name": d["name"], "description": d["description"], "count": len(d["tools"])} for cat_id, d in CATEGORIES.items()},
     "suites": {s_name: len(s_tools) for s_name, s_tools in SUITES.items()},
     "tools": all_tools

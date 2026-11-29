@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# ==============================================================================
+#  ZOTH ARSENAL LAUNCHER - list / search / install / status over manifests/index.json
+#  Usage: zoth-arsenal list | search <q> | install <id|suite> | status [<id>]
+# ==============================================================================
+set -euo pipefail
+
+if [[ -z "${ARSENAL_REGISTRY:-}" ]]; then
+    if [[ -f /opt/zoth-arsenal/manifests/index.json ]]; then
+        ARSENAL_REGISTRY="/opt/zoth-arsenal"
+    else
+        HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+        ARSENAL_REGISTRY="$HERE/opt/zoth-arsenal"
+    fi
+fi
+REGISTRY="$ARSENAL_REGISTRY"
+INDEX="$REGISTRY/manifests/index.json"
+INSTALLER="$REGISTRY/scripts/install-tool.sh"
+
+if [[ ! -f "$INDEX" ]]; then
+    echo "[!] Arsenal index not found: $INDEX" >&2
+    exit 1
+fi
+
+cmd="${1:-list}"
+arg="${2:-}"
+
+case "$cmd" in
+    list)
+        python3 - "$INDEX" <<'PYEOF'
+import json, sys
+idx = json.load(open(sys.argv[1]))
+tools = idx.get('tools', {})
+print(f"{'ID':<24}{'TYPE':<16}{'PKG'}")
+print('-' * 70)
+for k in sorted(tools):
+    t = tools[k]
+    print(f"{t.get('id', k):<24}{t.get('type', ''):<16}{t.get('pkg', '')}")
+PYEOF
+        ;;
+    search)
+        if [[ -z "$arg" ]]; then echo "Usage: $0 search <query>" >&2; exit 1; fi
+        python3 - "$INDEX" "$arg" <<'PYEOF'
+import json, sys
+idx = json.load(open(sys.argv[1]))
+q = sys.argv[2].lower()
+for k in sorted(idx.get('tools', {})):
+    t = idx['tools'][k]
+    hay = f"{t.get('id','')} {t.get('pkg','')} {t.get('desc','')} {t.get('category_name','')}".lower()
+    if q in hay:
+        print(f"{t.get('id', k):<24}{t.get('type',''):<16}{t.get('desc','')}")
+PYEOF
+        ;;
+    suites)
+        python3 - "$INDEX" <<'PYEOF'
+import json, sys
+idx = json.load(open(sys.argv[1]))
+for name, count in sorted((idx.get('suites') or {}).items()):
+    print(f"{name:<16}{count} tools")
+PYEOF
+        ;;
+    install)
+        if [[ -z "$arg" ]]; then echo "Usage: $0 install <tool-id|suite>" >&2; exit 1; fi
+        if [[ ! "$arg" =~ ^[A-Za-z0-9._+-]+$ ]] || [[ "$arg" == -* ]]; then
+            echo "[!] Invalid id '$arg'." >&2; exit 1
+        fi
+        # Suite install: member ids from suites/<suite>.txt (argv-pinned),
+        # else the single tool id (the installer re-validates + fails closed).
+        mapfile -t MEMBERS < <(python3 - "$INDEX" "$arg" <<'PYEOF'
+import json, os, sys
+idx = json.load(open(sys.argv[1]))
+want = sys.argv[2]
+if want in idx.get('tools', {}):
+    print(want)
+else:
+    sf = os.path.join(os.path.dirname(sys.argv[1]), '..', 'suites', want + '.txt')
+    try:
+        with open(sf) as f:
+            for ln in f:
+                ln = ln.strip()
+                if ln and not ln.startswith('#') and ln in idx.get('tools', {}):
+                    print(ln)
+    except FileNotFoundError:
+        print(want)
+PYEOF
+)
+        for m in "${MEMBERS[@]}"; do
+            bash "$INSTALLER" "$m"
+        done
+        ;;
+    status)
+        python3 - "$INDEX" "$arg" <<'PYEOF'
+import json, shutil, sys
+idx = json.load(open(sys.argv[1]))
+want = sys.argv[2] if len(sys.argv) > 2 else None
+tools = idx.get('tools', {})
+ids = [want] if want else sorted(tools)
+for k in ids:
+    t = tools.get(k)
+    if not t:
+        print(f"[!] '{k}' not in index.")
+        continue
+    pkg = (t.get('pkg') or '').split()[0]
+    hit = shutil.which(pkg) is not None
+    print(f"{t.get('id', k):<24} {'INSTALLED' if hit else 'not-installed':<14} {pkg}")
+PYEOF
+        ;;
+    *)
+        echo "Usage: $0 {list|search <q>|suites|install <id|suite>|status [id]}" >&2
+        exit 1
+        ;;
+esac

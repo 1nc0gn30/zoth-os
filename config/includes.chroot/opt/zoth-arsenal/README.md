@@ -12,12 +12,28 @@ Zoth Arsenal unifies the finest offensive security, OSINT, and privacy suites fr
 git clone https://github.com/1nc0gn30/zoth-arsenal.git ~/.zoth-arsenal
 
 # Set up Kali and Parrot sources with safe Debian Trixie pinning
-sudo bash ~/.zoth-arsenal/config/setup-sources.sh
+sudo bash /opt/zoth-arsenal/config/setup-sources.sh
 
-# Install any tool or full suite
-zoth install kali-top10
-zoth install anonsurf
-zoth install ai-stack
+# Browse, install any tool, or install a full suite
+zoth-arsenal list
+zoth-arsenal search "sql injection"
+zoth-arsenal suites
+zoth-arsenal install kali-top10
+zoth-arsenal install anonsurf
+zoth-arsenal install nmap
+zoth-arsenal status nmap
+
+## 🛡 Security model (audited #101)
+
+- The tool id travels as `argv` and must match `^[A-Za-z0-9._+-]+$` (no
+  leading dash, so no apt option injection) before `python3`, `apt`, `sudo`,
+  `curl`, or the network are touched — a quote-breakout id exits 1 with zero
+  privileged calls (covered by test).
+- Index fields that reach privileged commands (`id`, `pkg`, `type`) are
+  allowlisted and the type must be a handled installer; a hostile index entry
+  fails closed. `generate_manifests.py` enforces the same gate at build time.
+- The not-in-index path still offers direct `apt install`, but only after the
+  same charset gate — arbitrary flags and shell metacharacters cannot pass.
 ```
 
 ---
