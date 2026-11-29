@@ -1,4 +1,16 @@
-const ipcRenderer = window.zothIpc; // preload bridge (contextIsolation)
+// Preload bridge (contextIsolation). The no-op fallback only ever engages
+// outside Electron (e.g. headless preview) — inside the app the real bridge
+// is always present. It also lets the page load with zero console errors.
+const ipcRenderer = window.zothIpc || { send() {}, on() {}, once() {} };
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 let tracks = [];
 let currentIdx = 0;
@@ -80,15 +92,24 @@ function renderTrackList() {
   tracks.forEach((t, i) => {
     const item = document.createElement('div');
     item.className = `track-item ${i === currentIdx ? 'active' : ''}`;
-    item.onclick = () => loadTrack(i, true);
+    item.setAttribute('data-track-idx', String(i));
     item.innerHTML = `
       <span class="track-num">${String(i + 1).padStart(2, '0')}</span>
-      <span class="track-title">${t.title}</span>
+      <span class="track-title">${escapeHtml(t.title)}</span>
       <span class="track-playing-icon">${i === currentIdx && isPlaying ? '🔊' : ''}</span>
     `;
     trackListEl.appendChild(item);
   });
 }
+
+// One delegated listener replaces per-row onclick assignments: track titles
+// derive from filenames, so clicks resolve by index, never by string.
+trackListEl.addEventListener('click', (event) => {
+  const row = event.target && event.target.closest ? event.target.closest('[data-track-idx]') : null;
+  if (!row) return;
+  const idx = parseInt(row.getAttribute('data-track-idx'), 10);
+  if (!Number.isNaN(idx)) loadTrack(idx, true);
+});
 
 function loadTrack(idx, autoPlay = true) {
   if (!tracks[idx]) return;

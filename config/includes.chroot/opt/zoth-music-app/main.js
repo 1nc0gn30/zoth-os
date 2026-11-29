@@ -40,8 +40,7 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
-      contextIsolation: true,
-      webSecurity: false
+      contextIsolation: true
     }
   });
 
@@ -76,8 +75,10 @@ ipcMain.on('get-tracks', (event) => {
 });
 
 // --- ZOTHOS navigation guard -------------------------------------------------
-// Windows run with nodeIntegration, so a remote page loaded into one would get
-// full Node (RCE). Keep every window on local files; open web links externally.
+// Defense in depth (nodeIntegration is off, and the renderer makes zero direct
+// network requests — tracks arrive over the allowlisted IPC bridge; the audio
+// element loads file:// media, which webSecurity permits).
+// Keep every window on local files; open web links externally.
 {
   const { app: __gApp, shell: __gShell } = require('electron');
   const __isLocal = (u) => typeof u === 'string' && (u.startsWith('file://') || u.startsWith('devtools://') || u === 'about:blank');

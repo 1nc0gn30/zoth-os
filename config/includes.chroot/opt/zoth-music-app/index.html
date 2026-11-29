@@ -65,6 +65,13 @@
       padding: 20px;
       overflow: hidden;
     }
+
+    @media (max-width: 700px) {
+      .main-body {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
+      }
+    }
     .player-deck {
       display: flex;
       flex-direction: column;

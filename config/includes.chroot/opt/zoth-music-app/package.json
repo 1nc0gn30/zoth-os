@@ -4,6 +4,7 @@
   "description": "ZothOS Hermetic Audio Studio & Focus Player",
   "main": "main.js",
   "scripts": {
+    "test": "node --test tests/",
     "start": "electron ."
   },
   "author": "NullAI Tech",
