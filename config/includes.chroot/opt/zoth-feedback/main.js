@@ -2,10 +2,9 @@ const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 
-app.commandLine.appendSwitch('no-sandbox');
-app.commandLine.appendSwitch('disable-gpu-sandbox');
+// Linux & VM GPU Safeguards (Chromium sandbox stays enabled; only shm/display compat flags)
 app.commandLine.appendSwitch('disable-dev-shm-usage');
 app.commandLine.appendSwitch('enable-transparent-visuals');
 
@@ -43,7 +42,10 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false
     }
   });
 
@@ -57,21 +59,28 @@ function createWindow() {
 }
 
 // IPC handler to save and relay anonymous feedback
+// Field caps: free-text from the renderer is bounded before it is stored.
+const MAX_SUBJECT_CHARS = 200;
+const MAX_MESSAGE_CHARS = 20000;
+const MAX_TYPE_CHARS = 64;
+function _clampText(value, fallback, max) {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+}
 ipcMain.handle('send-feedback', async (event, payload) => {
   const homeDir = os.homedir();
   const feedbackDir = path.join(homeDir, '.zoth', 'feedback');
-  
+
   try {
-    fs.mkdirSync(feedbackDir, { recursive: true });
-    const filename = `feedback_${Date.now()}.json`;
-    const filepath = path.join(feedbackDir, filename);
-    
+    const body = (payload && typeof payload === 'object') ? payload : {};
     const record = {
       timestamp: new Date().toISOString(),
-      type: payload.type || 'General',
-      subject: payload.subject || 'No Subject',
-      message: payload.message || '',
-      telemetry: payload.includeTelemetry ? {
+      type: _clampText(body.type, 'General', MAX_TYPE_CHARS),
+      subject: _clampText(body.subject, 'No Subject', MAX_SUBJECT_CHARS),
+      message: _clampText(body.message, '', MAX_MESSAGE_CHARS),
+      telemetry: body.includeTelemetry ? {
         os: 'ZothOS 1.0 (Debian 13)',
         kernel: os.release(),
         arch: os.arch(),
@@ -80,15 +89,30 @@ ipcMain.handle('send-feedback', async (event, payload) => {
       } : null
     };
 
+    fs.mkdirSync(feedbackDir, { recursive: true });
+    const filename = `feedback_${Date.now()}.json`;
+    const filepath = path.join(feedbackDir, filename);
+
     fs.writeFileSync(filepath, JSON.stringify(record, null, 2));
 
-    // Also attempt Tor-routed or HTTP relay if an endpoint is configured in ~/.zoth/feedback_webhook
+    // Optional relay: the endpoint file holds one URL. Only HTTPS is
+    // honored (the UI promises encrypted channels), validated as a URL, and
+    // handed to curl as argv — no shell string anywhere on this path.
     const webhookFile = path.join(homeDir, '.zoth', 'feedback_webhook');
     if (fs.existsSync(webhookFile)) {
-      const url = fs.readFileSync(webhookFile, 'utf8').trim();
-      if (url.startsWith('http')) {
-        const curlCmd = `curl -s -X POST -H "Content-Type: application/json" -d '${JSON.stringify(record).replace(/'/g, "'\\''")}' "${url}" >/dev/null 2>&1 &`;
-        exec(curlCmd);
+      const rawUrl = fs.readFileSync(webhookFile, 'utf8').trim().split(/\s/)[0] || '';
+      let okUrl = '';
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol === 'https:') okUrl = parsed.toString();
+      } catch (e) { /* fall through: no relay */ }
+      if (okUrl) {
+        const child = execFile('curl', ['-s', '-X', 'POST',
+          '-H', 'Content-Type: application/json',
+          '-d', JSON.stringify(record), okUrl,
+          '-o', '/dev/null'],
+          { timeout: 15000 }, () => {});
+        if (child && typeof child.unref === 'function') child.unref();
       }
     }
 

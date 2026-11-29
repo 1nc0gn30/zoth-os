@@ -1,6 +1,6 @@
 {
   "name": "zoth-feedback",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "ZOTHOS Anonymous Sovereign Feedback Dispatcher",
   "main": "main.js",
   "keywords": ["zothos", "feedback", "anonymous", "sovereign"],

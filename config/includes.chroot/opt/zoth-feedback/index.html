@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>ZOTHOS Anonymous Sovereign Feedback</title>
   <style>
     :root {
@@ -208,49 +209,6 @@
     <p class="privacy-notice">🛡️ Spooled locally to <code>~/.zoth/feedback/</code> and dispatched over encrypted channels when connected.</p>
   </div>
 
-  <script>
-    const form = document.getElementById('feedbackForm');
-    const submitBtn = document.getElementById('submitBtn');
-    const statusMsg = document.getElementById('statusMsg');
-
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      submitBtn.disabled = true;
-      submitBtn.textContent = 'Transmitting...';
-      statusMsg.className = 'status-msg';
-
-      const payload = {
-        type: document.getElementById('fbType').value,
-        subject: document.getElementById('fbSubject').value,
-        message: document.getElementById('fbMessage').value,
-        includeTelemetry: document.getElementById('includeTelemetry').checked
-      };
-
-      try {
-        let res = null;
-        if (window.require) {
-          const ipcRenderer = window.zothIpc; // preload bridge (contextIsolation)
-          res = await ipcRenderer.invoke('send-feedback', payload);
-        } else {
-          res = { ok: true, file: 'spooled' };
-        }
-
-        if (res && res.ok) {
-          statusMsg.textContent = '✓ Sovereign feedback transmitted anonymously. Thank you for refining ZothOS.';
-          statusMsg.className = 'status-msg success';
-          form.reset();
-        } else {
-          statusMsg.textContent = 'Saved to offline spool (~/.zoth/feedback). Thank you!';
-          statusMsg.className = 'status-msg success';
-        }
-      } catch (err) {
-        statusMsg.textContent = 'Feedback saved locally to ~/.zoth/feedback/.';
-        statusMsg.className = 'status-msg success';
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = 'Transmit Sovereign Feedback';
-      }
-    });
-  </script>
+  <script src="feedback.js"></script>
 </body>
 </html>
