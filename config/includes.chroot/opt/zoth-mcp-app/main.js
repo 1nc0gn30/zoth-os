@@ -1,8 +1,19 @@
 const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
 const path = require('path');
-const { exec, spawn } = require('child_process');
+const { exec, execFile, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
+
+// Hardening rule: renderer/config input NEVER reaches a shell. Names and
+// commands from the user-writable MCP config or IPC are token-validated and
+// run through execFile argv arrays only. Fixed strings keep exec (no input).
+const TOKEN_RE = /^[A-Za-z0-9_./-]{1,64}$/;
+function safeToken(v) {
+  return (typeof v === 'string' && TOKEN_RE.test(v)) ? v : null;
+}
+function zothMcpBin() {
+  return fs.existsSync('/usr/local/bin/zoth-mcp') ? '/usr/local/bin/zoth-mcp' : 'zoth-mcp';
+}
 
 app.commandLine.appendSwitch('no-sandbox');
 app.commandLine.appendSwitch('disable-gpu-sandbox');
@@ -58,8 +69,7 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
-      contextIsolation: true,
-      webSecurity: false
+      contextIsolation: true
     }
   });
 
@@ -104,11 +114,14 @@ ipcMain.on('get-mcp-config', (event) => {
 ipcMain.on('save-mcp-config', (event, configJson) => {
   const configPath = getConfigPath();
   try {
+    if (!configJson || typeof configJson !== 'object' || Array.isArray(configJson)) throw new Error('Config must be a JSON object');
+    const raw = JSON.stringify(configJson, null, 2);
+    if (raw.length > 1048576) throw new Error('Config too large (1 MiB cap)');
     const dir = path.dirname(configPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    fs.writeFileSync(configPath, JSON.stringify(configJson, null, 2), 'utf8');
+    fs.writeFileSync(configPath, raw, 'utf8');
     event.reply('save-mcp-config-result', { success: true, configPath });
   } catch (err) {
     event.reply('save-mcp-config-result', { success: false, configPath, error: err.message });
@@ -173,8 +186,28 @@ ipcMain.on('health-mcp-check', (event) => {
 
     keys.forEach(name => {
       const srv = servers[name];
-      const cmd = srv.command || 'echo';
-      exec(`which ${cmd}`, (err, stdout) => {
+      const cmd = safeToken(srv.command) || null;
+      if (!cmd) {
+        report.push({
+          name: name,
+          command: String(srv.command || ''),
+          args: srv.args || [],
+          description: srv.description || '',
+          securityRing: srv.securityRing || 'RING_2_TOOLMASTER',
+          ringLevel: srv.ring_level ?? 2,
+          offline: srv.offline ?? true,
+          sandbox: srv.sandbox || '/tmp',
+          fallbackHandler: srv.fallbackHandler || 'none',
+          healthy: false,
+          binaryPath: null
+        });
+        processed++;
+        if (processed === keys.length) {
+          event.reply('health-mcp-result', { success: true, report });
+        }
+        return;
+      }
+      execFile('which', [cmd], (err, stdout) => {
         const binaryResolved = !err && stdout.trim().length > 0 ? stdout.trim() : null;
         report.push({
           name: name,
@@ -202,13 +235,17 @@ ipcMain.on('health-mcp-check', (event) => {
 
 // Test single MCP server
 ipcMain.on('test-mcp-server', (event, serverName) => {
-  const cmd = fs.existsSync('/usr/local/bin/zoth-mcp')
-    ? `/usr/local/bin/zoth-mcp test ${serverName}`
-    : `echo "[*] Validation test for ${serverName}"`;
-
-  exec(cmd, (err, stdout, stderr) => {
+  const name = safeToken(serverName);
+  if (!name) {
+    return event.reply('test-mcp-server-result', {
+      serverName: String(serverName),
+      success: false,
+      log: 'Invalid server name'
+    });
+  }
+  execFile(zothMcpBin(), ['test', name], (err, stdout, stderr) => {
     event.reply('test-mcp-server-result', {
-      serverName,
+      serverName: name,
       success: !err,
       log: stdout || stderr
     });
@@ -239,16 +276,24 @@ ipcMain.on('stop-all-daemons', (event) => {
 
 // Execute Tool Test / Prompt Payload
 ipcMain.on('execute-tool-prompt', (event, payload) => {
-  const { serverName, toolName, inputArgs } = payload;
-  
+  const { serverName, toolName, inputArgs } = payload || {};
+
   // Construct simulated tool execution command or real sub-process call
   const logHeader = `[*] INVOCATION TARGET: [${serverName}] :: Tool [${toolName || 'default'}]\n[*] INPUT ARGS: ${JSON.stringify(inputArgs)}\n─────────────────────────────────────────────────────────────\n`;
-  
-  const cmd = `zoth-mcp test "${serverName}"`;
-  exec(cmd, (err, stdout, stderr) => {
+
+  const name = safeToken(serverName);
+  if (!name) {
+    return event.reply('tool-prompt-result', {
+      serverName: String(serverName),
+      toolName,
+      success: false,
+      output: logHeader + 'Invalid server name'
+    });
+  }
+  execFile(zothMcpBin(), ['test', name], (err, stdout, stderr) => {
     const output = logHeader + (stdout || stderr || 'Execution finished successfully.');
     event.reply('tool-prompt-result', {
-      serverName,
+      serverName: name,
       toolName,
       success: !err,
       output
@@ -257,8 +302,9 @@ ipcMain.on('execute-tool-prompt', (event, payload) => {
 });
 
 // --- ZOTHOS navigation guard -------------------------------------------------
-// Windows run with nodeIntegration, so a remote page loaded into one would get
-// full Node (RCE). Keep every window on local files; open web links externally.
+// Defense in depth (nodeIntegration is off, and the renderer makes zero direct
+// network requests — all config/ops travel over the allowlisted IPC bridge).
+// Keep every window on local files; open web links externally.
 {
   const { app: __gApp, shell: __gShell } = require('electron');
   const __isLocal = (u) => typeof u === 'string' && (u.startsWith('file://') || u.startsWith('devtools://') || u === 'about:blank');

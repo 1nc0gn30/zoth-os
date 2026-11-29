@@ -43,6 +43,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
       backdrop-filter: blur(14px);
     }
 
@@ -97,6 +99,18 @@
     .header-actions {
       display: flex;
       gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    @media (max-width: 640px) {
+      header {
+        align-items: stretch;
+        flex-direction: column;
+      }
+      .header-actions .btn {
+        flex: 1 1 auto;
+        text-align: center;
+      }
     }
 
     .btn {
@@ -455,20 +469,20 @@
     </div>
 
     <div class="header-actions">
-      <button class="btn btn-gold" onclick="openAddServerModal()">+ ADD SERVER</button>
-      <button class="btn" onclick="syncConfig()">🔄 SYNC AGENTS</button>
-      <button class="btn btn-gold" onclick="startDaemons()">▶ START DAEMONS</button>
-      <button class="btn btn-red" onclick="stopDaemons()">⏹ STOP DAEMONS</button>
+      <button class="btn btn-gold" data-action="add-server">+ ADD SERVER</button>
+      <button class="btn" data-action="sync">🔄 SYNC AGENTS</button>
+      <button class="btn btn-gold" data-action="start-daemons">▶ START DAEMONS</button>
+      <button class="btn btn-red" data-action="stop-daemons">⏹ STOP DAEMONS</button>
     </div>
   </header>
 
   <!-- Sub Navigation -->
   <div class="tabs-bar">
-    <button class="tab-btn active" onclick="switchTab('registry')">🖥️ SERVERS REGISTRY</button>
-    <button class="tab-btn" onclick="switchTab('tools')">⚡ TOOL MATRIX</button>
-    <button class="tab-btn" onclick="switchTab('tester')">🧪 PROMPT & TOOL TESTER</button>
-    <button class="tab-btn" onclick="switchTab('security')">🛡️ SECURITY & RINGS</button>
-    <button class="tab-btn" onclick="switchTab('sync')">🔄 AGENT SYNC HUB</button>
+    <button class="tab-btn active" data-action="tab" data-tab="registry">🖥️ SERVERS REGISTRY</button>
+    <button class="tab-btn" data-action="tab" data-tab="tools">⚡ TOOL MATRIX</button>
+    <button class="tab-btn" data-action="tab" data-tab="tester">🧪 PROMPT & TOOL TESTER</button>
+    <button class="tab-btn" data-action="tab" data-tab="security">🛡️ SECURITY & RINGS</button>
+    <button class="tab-btn" data-action="tab" data-tab="sync">🔄 AGENT SYNC HUB</button>
   </div>
 
   <!-- Main View -->
@@ -476,8 +490,8 @@
     <!-- 1. SERVERS REGISTRY -->
     <div id="tab-registry" class="tab-content active">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <input type="text" id="server-search" class="form-input" style="width:360px;" placeholder="Filter servers by name, command, or ring..." oninput="renderServers()">
-        <button class="btn" onclick="refreshConfig()">🔄 REFRESH REGISTRY</button>
+        <input type="text" id="server-search" class="form-input" style="width:360px;" placeholder="Filter servers by name, command, or ring...">
+        <button class="btn" data-action="refresh">🔄 REFRESH REGISTRY</button>
       </div>
 
       <div id="servers-grid" class="servers-grid">
@@ -516,7 +530,7 @@
           
           <div class="form-group">
             <label class="form-label">TARGET MCP SERVER</label>
-            <select id="tester-server-select" class="form-select" onchange="updateTesterTools()"></select>
+            <select id="tester-server-select" class="form-select"></select>
           </div>
 
           <div class="form-group">
@@ -529,7 +543,7 @@
             <textarea id="tester-args-input" class="form-textarea" rows="6" placeholder='{\n  "path": "~",\n  "query": "select * from memory"\n}'></textarea>
           </div>
 
-          <button class="btn btn-gold" style="width:100%; justify-content:center; margin-top:8px;" onclick="runToolTest()">⚡ EXECUTE TOOL TEST</button>
+          <button class="btn btn-gold" style="width:100%; justify-content:center; margin-top:8px;" data-action="run-test">⚡ EXECUTE TOOL TEST</button>
         </div>
 
         <div style="display:flex; flex-direction:column; gap:8px;">
@@ -604,7 +618,7 @@
           </div>
         </div>
 
-        <button class="btn btn-gold" style="align-self:flex-start; padding:8px 20px;" onclick="syncConfig()">🔄 PERFORM MASTER SYNC</button>
+        <button class="btn btn-gold" style="align-self:flex-start; padding:8px 20px;" data-action="sync">🔄 PERFORM MASTER SYNC</button>
       </div>
     </div>
   </main>
@@ -649,8 +663,8 @@
       </div>
 
       <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:10px;">
-        <button class="btn" onclick="closeModal()">CANCEL</button>
-        <button class="btn btn-gold" onclick="saveModalServer()">SAVE SERVER</button>
+        <button class="btn" data-action="close-modal">CANCEL</button>
+        <button class="btn btn-gold" data-action="save-modal">SAVE SERVER</button>
       </div>
     </div>
   </div>
