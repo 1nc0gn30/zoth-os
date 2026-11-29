@@ -1,6 +1,6 @@
 {
   "name": "zoth-cockpit-app",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "ZothOS Cockpit Pro — Flagship Sovereign Operations Deck & System Intelligence Dashboard",
   "main": "main.js",
   "scripts": {

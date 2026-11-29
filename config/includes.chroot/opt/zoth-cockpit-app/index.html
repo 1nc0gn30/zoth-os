@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ZOTHOS COCKPIT PRO // Sovereign Operations Deck</title>
   <style>
@@ -1190,7 +1191,7 @@
       <img src="assets/icon.png" alt="Zoth Cockpit" class="app-icon" />
       <div class="app-title-group">
         <span class="app-title">ZOTHOS COCKPIT PRO</span>
-        <span class="app-badge">v2.5.0-AZOTH</span>
+        <span class="app-badge">v2.6.0-AZOTH</span>
         <span class="hermetic-motto">— Like code, like mind.</span>
       </div>
     </div>
@@ -1481,7 +1482,7 @@
             <li>Full 158-Tool Arsenal Enabled</li>
             <li>Alchemical Audio Cues & Sanctum Soundscapes</li>
           </ul>
-          <button class="btn-engage-mode" onclick="switchMode('gold')">Engage Gold Master</button>
+          <button class="btn-engage-mode" data-action="switch-mode" data-mode="gold">Engage Gold Master</button>
         </div>
 
         <!-- 2. Ghostmode -->
@@ -1501,7 +1502,7 @@
             <li>MAC Address Randomization & Anti-Fingerprint</li>
             <li>Crimson Stealth Visual & Vapor Cues</li>
           </ul>
-          <button class="btn-engage-mode" style="border-color: var(--crimson); color: var(--crimson);" onclick="switchMode('ghost')">Engage Ghostmode</button>
+          <button class="btn-engage-mode" style="border-color: var(--crimson); color: var(--crimson);" data-action="switch-mode" data-mode="ghost">Engage Ghostmode</button>
         </div>
 
         <!-- 3. Matrix -->
@@ -1521,7 +1522,7 @@
             <li>Digital Rain Live Wallpaper Sync</li>
             <li>Low-Fatigue Darkroom Operations</li>
           </ul>
-          <button class="btn-engage-mode" style="border-color: var(--emerald); color: var(--emerald);" onclick="switchMode('matrix')">Engage Matrix</button>
+          <button class="btn-engage-mode" style="border-color: var(--emerald); color: var(--emerald);" data-action="switch-mode" data-mode="matrix">Engage Matrix</button>
         </div>
 
         <!-- 4. Cyber Cyan -->
@@ -1541,7 +1542,7 @@
             <li>WebGL Quantum Shader Accelerators</li>
             <li>Harmonic Synthesizer Sound Cues</li>
           </ul>
-          <button class="btn-engage-mode" style="border-color: var(--cyan); color: var(--cyan);" onclick="switchMode('cyan')">Engage Cyan Matrix</button>
+          <button class="btn-engage-mode" style="border-color: var(--cyan); color: var(--cyan);" data-action="switch-mode" data-mode="cyan">Engage Cyan Matrix</button>
         </div>
 
         <!-- 5. Win11 Chameleon -->
@@ -1561,7 +1562,7 @@
             <li>Corporate Deceptive Appearance</li>
             <li>Silent Discreet Mode Switching</li>
           </ul>
-          <button class="btn-engage-mode" style="border-color: var(--text-dim); color: var(--text-dim);" onclick="switchMode('incognito')">Engage Chameleon</button>
+          <button class="btn-engage-mode" style="border-color: var(--text-dim); color: var(--text-dim);" data-action="switch-mode" data-mode="incognito">Engage Chameleon</button>
         </div>
       </div>
     </section>
@@ -1571,7 +1572,7 @@
       <div class="section-title">Sovereign Flagship Tools & Launchers</div>
       
       <div class="tools-grid">
-        <div class="tool-tile" onclick="launchTool('zoth-studio')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-studio">
           <span class="tool-icon">🏛️</span>
           <div class="tool-info">
             <div class="tool-name">Zoth Studio Pro</div>
@@ -1579,7 +1580,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-tool-nexus')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-tool-nexus">
           <span class="tool-icon">📦</span>
           <div class="tool-info">
             <div class="tool-name">Zoth Tool Nexus Pro</div>
@@ -1587,7 +1588,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-pet-hud')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-pet-hud">
           <span class="tool-icon">🐾</span>
           <div class="tool-info">
             <div class="tool-name">Desktop Pet HUD</div>
@@ -1595,7 +1596,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-doctor')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-doctor">
           <span class="tool-icon">🩺</span>
           <div class="tool-info">
             <div class="tool-name">Zoth Doctor (53 Checks)</div>
@@ -1603,7 +1604,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-heal')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-heal">
           <span class="tool-icon">🩹</span>
           <div class="tool-info">
             <div class="tool-name">Zoth Self-Heal</div>
@@ -1611,7 +1612,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-fastfetch')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-fastfetch">
           <span class="tool-icon">⚡</span>
           <div class="tool-info">
             <div class="tool-name">FastFetch Hardware Specs</div>
@@ -1619,7 +1620,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('btop')">
+        <div class="tool-tile" data-action="launch" data-tool="btop">
           <span class="tool-icon">📊</span>
           <div class="tool-info">
             <div class="tool-name">Btop Resource Monitor</div>
@@ -1627,7 +1628,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-cockpit-tui')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-cockpit-tui">
           <span class="tool-icon">📟</span>
           <div class="tool-info">
             <div class="tool-name">Cockpit Curses TUI</div>
@@ -1635,7 +1636,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-agent-hud')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-agent-hud">
           <span class="tool-icon">👁️</span>
           <div class="tool-info">
             <div class="tool-name">Zoth Agent HUD</div>
@@ -1643,7 +1644,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-live-wallpaper')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-live-wallpaper">
           <span class="tool-icon">🌌</span>
           <div class="tool-info">
             <div class="tool-name">Live FX Wallpaper</div>
@@ -1651,7 +1652,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" onclick="launchTool('zoth-mcp')">
+        <div class="tool-tile" data-action="launch" data-tool="zoth-mcp">
           <span class="tool-icon">🔌</span>
           <div class="tool-info">
             <div class="tool-name">Zoth MCP Registry</div>
@@ -1659,7 +1660,7 @@
           </div>
         </div>
 
-        <div class="tool-tile" style="border-color: rgba(244,63,94,0.4);" onclick="launchTool('zoth-netkill')">
+        <div class="tool-tile" style="border-color: rgba(244,63,94,0.4);" data-action="launch" data-tool="zoth-netkill">
           <span class="tool-icon">🛑</span>
           <div class="tool-info">
             <div class="tool-name" style="color: var(--crimson);">Emergency Netkill</div>

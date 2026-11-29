@@ -407,7 +407,6 @@ function updateTopProcessesUI(procs) {
     const rawCmd = p.comm || p.cmd || 'unknown';
     const isProtected = p.pid <= 1 || rawCmd.includes('zoth-cockpit') || rawCmd.includes('systemd');
     const safeCmd = escapeHtml(rawCmd);
-    const escapedCmdParam = safeCmd.replace(/'/g, "\\'");
 
     html += `
       <div class="proc-row">
@@ -416,7 +415,7 @@ function updateTopProcessesUI(procs) {
         <span style="color:var(--gold); font-weight:700;">${p.cpu}%</span>
         <span style="color:var(--cyan);">${p.mem}%</span>
         <span>
-          <button class="btn-kill-proc" onclick="killProcess(${p.pid}, '${escapedCmdParam}')" ${isProtected ? 'disabled style="opacity:0.25; cursor:not-allowed;"' : ''} title="${isProtected ? 'Protected process' : 'Terminate process'}">✕</button>
+          <button class="btn-kill-proc" data-action="kill" data-pid="${p.pid}" data-cmd="${safeCmd}" ${isProtected ? 'disabled style="opacity:0.25; cursor:not-allowed;"' : ''} title="${isProtected ? 'Protected process' : 'Terminate process'}">✕</button>
         </span>
       </div>
     `;
@@ -453,12 +452,11 @@ function updateDaemonsUI(daemons) {
       const card = document.createElement('div');
       card.className = 'daemon-card';
       card.id = `dcard-${d.id}`;
-      const escapedName = escapeHtml(d.name).replace(/'/g, "\\'");
-      card.innerHTML = `
+        card.innerHTML = `
         <div class="daemon-top">
           <div>
-            <div class="daemon-title">${d.name}</div>
-            <div class="daemon-desc">${d.desc}</div>
+            <div class="daemon-title">${escapeHtml(d.name)}</div>
+            <div class="daemon-desc">${escapeHtml(d.desc)}</div>
           </div>
           ${d.port > 0 ? `<div class="daemon-port">:${d.port}</div>` : ''}
         </div>
@@ -468,10 +466,10 @@ function updateDaemonsUI(daemons) {
             <span id="dtxt-${d.id}">${d.isUp ? '● ONLINE' : '○ OFFLINE'}</span>
           </div>
           <div class="daemon-btns">
-            <button class="btn-daemon start" onclick="controlDaemon('${d.id}', 'start')">START</button>
-            <button class="btn-daemon restart" onclick="controlDaemon('${d.id}', 'restart')">RESTART</button>
-            <button class="btn-daemon stop" onclick="controlDaemon('${d.id}', 'stop')">STOP</button>
-            <button class="btn-daemon logs" onclick="viewDaemonLogs('${d.id}', '${escapedName}')">LOGS</button>
+            <button class="btn-daemon start" data-action="daemon" data-id="${d.id}" data-act="start">START</button>
+            <button class="btn-daemon restart" data-action="daemon" data-id="${d.id}" data-act="restart">RESTART</button>
+            <button class="btn-daemon stop" data-action="daemon" data-id="${d.id}" data-act="stop">STOP</button>
+            <button class="btn-daemon logs" data-action="daemon-logs" data-id="${d.id}" data-name="${escapeHtml(d.name)}">LOGS</button>
           </div>
         </div>
       `;
@@ -607,27 +605,27 @@ function renderAgents(agents) {
     card.className = 'agent-card';
     card.onclick = () => openAgentModal(a);
 
-    const cadreClass = `cadre-${a.cadre.toLowerCase()}`;
+    const cadreClass = `cadre-${String(a.cadre || '').toLowerCase().replace(/[^a-z0-9-]/g, '')}`;
     const avatarSrc = `assets/agents/${a.img}`;
 
     card.innerHTML = `
       <div class="agent-card-top">
-        <img class="agent-avatar" src="${avatarSrc}" onerror="this.src='assets/icon.png';" alt="${a.name}" />
+        <img class="agent-avatar" src="${avatarSrc}" data-fallback="assets/icon.png" alt="${escapeHtml(a.name)}" />
         <div class="agent-meta">
           <div class="agent-name">
-            ${a.name}
-            <span class="agent-cadre-tag ${cadreClass}">${a.cadre}</span>
+            ${escapeHtml(a.name)}
+            <span class="agent-cadre-tag ${cadreClass}">${escapeHtml(a.cadre)}</span>
           </div>
-          <div class="agent-role" title="${a.role}">${a.role}</div>
+          <div class="agent-role" title="${escapeHtml(a.role)}">${escapeHtml(a.role)}</div>
           <div class="agent-tags-row" style="margin-top: 4px;">
-            <span class="agent-model-pill">${a.model || 'hermes-3'}</span>
-            <span class="agent-harness-pill">${a.harness || 'ollama'}</span>
+            <span class="agent-model-pill">${escapeHtml(a.model || 'hermes-3')}</span>
+            <span class="agent-harness-pill">${escapeHtml(a.harness || 'ollama')}</span>
             ${a.memoriesCount ? `<span class="synapse-chip" style="font-size:8px;">${a.memoriesCount} STDP</span>` : ''}
           </div>
         </div>
       </div>
       <div class="agent-card-bottom">
-        <span class="agent-ring">${a.ring}</span>
+        <span class="agent-ring">${escapeHtml(a.ring)}</span>
         <span class="agent-status-badge ${a.isOnline ? 'online' : 'offline'}">
           <span class="pulse-dot" style="display:${a.isOnline ? 'inline-block' : 'none'};"></span>
           ${a.isOnline ? 'READY' : 'BUS IDLE'}
@@ -859,3 +857,24 @@ function showToast(message, type = 'gold') {
     setTimeout(() => toast.remove(), 300);
   }, 3200);
 }
+
+// Delegated UI actions (replaces all inline onclick handlers).
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  const a = el.dataset.action;
+  if (a === 'kill') window.killProcess(Number(el.dataset.pid), el.dataset.cmd || '');
+  else if (a === 'daemon') window.controlDaemon(el.dataset.id, el.dataset.act);
+  else if (a === 'daemon-logs') window.viewDaemonLogs(el.dataset.id, el.dataset.name || '');
+  else if (a === 'switch-mode') window.switchMode(el.dataset.mode);
+  else if (a === 'launch') window.launchTool(el.dataset.tool);
+});
+
+// Delegated avatar fallback (replaces inline onerror attributes).
+document.addEventListener('error', (e) => {
+  const img = e.target && e.target.closest ? e.target.closest('img[data-fallback]') : null;
+  if (img && !img.dataset.fbkDone) {
+    img.dataset.fbkDone = '1';
+    img.src = img.dataset.fallback;
+  }
+}, true);

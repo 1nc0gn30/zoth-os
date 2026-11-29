@@ -18,8 +18,7 @@ const net = require('net');
 const http = require('http');
 const { exec, execSync } = require('child_process');
 
-app.commandLine.appendSwitch('no-sandbox');
-app.commandLine.appendSwitch('disable-gpu-sandbox');
+// Linux & VM GPU Safeguards (Chromium sandbox stays enabled; only shm/display compat flags)
 app.commandLine.appendSwitch('disable-dev-shm-usage');
 app.commandLine.appendSwitch('enable-transparent-visuals');
 
@@ -660,7 +659,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
     },
   });
 
@@ -842,9 +843,12 @@ ipcMain.handle('launch-tool', async (event, { toolId }) => {
     'linux-30': 'konsole --title "30 Days of Linux Fundamentals // ZOTHOS" --hold -e /usr/local/bin/linux-30 &',
   };
 
-  // Unknown tools may only be a bare executable name (no shell syntax).
-  if (!toolMap[toolId] && (typeof toolId !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(toolId))) return { success: false, message: 'Invalid tool id' };
-  const cmd = toolMap[toolId] || `nohup ${toolId} >/dev/null 2>&1 &`;
+  // Pinned to catalog ids only. The old fallback shelled out to any
+  // charset-valid binary name (reboot, pkill, …) — now unknown ids are rejected.
+  if (typeof toolId !== 'string' || !Object.hasOwn(toolMap, toolId)) {
+    return { success: false, message: 'Unknown tool id' };
+  }
+  const cmd = toolMap[toolId];
   return new Promise((resolve) => {
     exec(cmd, (err) => {
       resolve({ success: !err, toolId });
@@ -854,6 +858,12 @@ ipcMain.handle('launch-tool', async (event, { toolId }) => {
 
 // ── Agent Quick Dispatch IPC ──────────────────────────────────────────
 ipcMain.handle('dispatch-agent-prompt', async (event, { agentId, prompt }) => {
+  if (typeof agentId !== 'string' || agentId.length === 0 || agentId.length > 64) {
+    return { success: false, text: 'Unknown agent.' };
+  }
+  if (typeof prompt !== 'string' || prompt.length === 0 || prompt.length > 4000) {
+    return { success: false, text: 'Prompt must be 1–4000 characters.' };
+  }
   // First try Swarm Daemon at :8790
   const swarmPayload = JSON.stringify({
     agent_id: agentId,
@@ -938,11 +948,45 @@ function fallbackToOllama(agentId, prompt, resolve) {
   req.end();
 }
 
+// PIDs the cockpit must never terminate, even if the renderer asks:
+// init, itself, the display stack, the broadcast chain, and standing daemons
+// managed through daemon-action (which keeps working — this gate is only for
+// ad-hoc kills). Renderer-side disabling is UX only; this is the enforcement.
+const PROTECTED_COMMS = new Set([
+  'systemd', 'kthreadd', 'obs', 'electron', 'zoth-cockpit',
+  'Xorg', 'Xwayland', 'kwin_x11', 'kwin_wayland', 'plasmashell',
+  'zoth-stream-studio', 'hermes-gateway', 'hermes', 'neuro-memory',
+  'neuro_memory_daemon', 'konsole-relay', 'zoth-studio', 'ollama',
+]);
+const PROTECTED_CMD_MARKERS = [
+  'obs', 'sovereign_agent_bridge', 'neuro_memory_daemon', 'swarm_daemon.py',
+  'zoth-vault-daemon', 'simplex-chat', 'zoth-stream-studio', 'hermes-gateway',
+  'zoth-studio', '/opt/zoth-agent-app', '/opt/zoth-ai-stack-app',
+];
+
+function isProtectedPid(pid) {
+  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return true;
+  let comm = '';
+  try {
+    comm = fs.readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+  } catch (e) {
+    return true; // fail closed: unreadable (or exited) PIDs are not killable
+  }
+  if (PROTECTED_COMMS.has(comm)) return true;
+  let cmdline = '';
+  try {
+    cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
+  } catch (e) {}
+  const hay = `${comm} ${cmdline}`.toLowerCase();
+  return PROTECTED_CMD_MARKERS.some((m) => hay.includes(m));
+}
+
 // ── Process Terminate IPC ─────────────────────────────────────────────
 ipcMain.handle('kill-process', async (event, { pid }) => {
   return new Promise((resolve) => {
     pid = Number(pid);
     if (!Number.isInteger(pid) || pid <= 1) return resolve({ success: false, message: 'Invalid PID' });
+    if (isProtectedPid(pid)) return resolve({ success: false, message: 'Protected process — termination refused' });
     exec(`kill -15 ${pid} 2>/dev/null || kill -9 ${pid} 2>/dev/null`, (err) => {
       resolve({ success: !err });
     });
