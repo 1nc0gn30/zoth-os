@@ -6,8 +6,7 @@ const os = require('os');
 const http = require('http');
 const dgram = require('dgram');
 
-app.commandLine.appendSwitch('no-sandbox');
-app.commandLine.appendSwitch('disable-gpu-sandbox');
+// Linux & VM GPU Safeguards (Chromium sandbox stays enabled; only shm/display compat flags)
 app.commandLine.appendSwitch('disable-dev-shm-usage');
 app.commandLine.appendSwitch('enable-transparent-visuals');
 
@@ -319,7 +318,9 @@ function createPetWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false
     }
   });
 
@@ -354,9 +355,11 @@ app.on('window-all-closed', () => {
 
 ipcMain.on('move-pet-window', (event, { deltaX, deltaY }) => {
   if (!petWindow || petWindow.isDestroyed()) return;
+  const dx = Number(deltaX), dy = Number(deltaY);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
   const bounds = petWindow.getBounds();
-  const newX = bounds.x + deltaX;
-  const newY = bounds.y + deltaY;
+  const newX = Math.round(bounds.x + Math.max(-500, Math.min(500, dx)));
+  const newY = Math.round(bounds.y + Math.max(-500, Math.min(500, dy)));
   petWindow.setPosition(newX, newY);
 
   const cfg = loadConfig();
@@ -379,7 +382,14 @@ ipcMain.on('load-pet-config', (event) => {
 });
 
 ipcMain.on('save-pet-config', (event, newCfg) => {
-  const cfg = { ...loadConfig(), ...newCfg };
+  const clean = {};
+  if (newCfg && typeof newCfg === 'object') {
+    for (const k of Object.keys(newCfg)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      clean[k] = newCfg[k];
+    }
+  }
+  const cfg = { ...loadConfig(), ...clean };
   saveConfig(cfg);
 });
 
@@ -403,9 +413,11 @@ ipcMain.on('launch-app', (event, appName) => {
     'soundtrack': 'zoth-soundtrack',
     'fastfetch': 'konsole --hold -e zoth-fastfetch'
   };
-  if (!apps[appName] && (typeof appName !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(appName))) return;
-  const cmd = apps[appName] || appName;
-  exec(`nohup ${cmd} >/dev/null 2>&1 &`);
+  // Pinned to catalog ids only. The old fallback shelled out to any
+  // charset-valid binary name — now unknown ids are rejected.
+  if (typeof appName !== 'string' || !Object.hasOwn(apps, appName)) return;
+  const cmd = apps[appName];
+  exec(`nohup ${cmd} >/dev/null 2>&1 &`, () => {});
 });
 
 // Spells are the fixed set defined in app.js; anything else is refused.
@@ -455,6 +467,14 @@ ipcMain.on('speak-text', (event, { text, pitch = 50, speed = 155, voice = 'en' }
 });
 
 ipcMain.on('query-pet-ai', (event, { prompt, petInfo, context }) => {
+  if (typeof prompt !== 'string' || prompt.length === 0 || prompt.length > 4000) {
+    event.reply('pet-ai-response', { success: false, error: 'Prompt must be 1–4000 characters.' });
+    return;
+  }
+  if (petInfo !== undefined && (typeof petInfo !== 'object' || petInfo === null)) {
+    event.reply('pet-ai-response', { success: false, error: 'Invalid pet profile.' });
+    return;
+  }
   queryPetAI(prompt, petInfo, context, (err, response) => {
     if (!err && response) {
       event.reply('pet-ai-response', { success: true, text: response });

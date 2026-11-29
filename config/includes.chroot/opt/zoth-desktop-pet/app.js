@@ -1,5 +1,17 @@
 const ipcRenderer = window.zothIpc; // preload bridge (contextIsolation)
 
+// Escape dynamic text before innerHTML; safeColor for CSS contexts
+// (escaping alone does not neutralize a style="" injection).
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+function safeColor(c) {
+  const s = String(c || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : '#f5b82e';
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // Pantheon Mascot Roster & Personalities (20 Legendary Familiars)
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -612,9 +624,9 @@ function renderGallery(filter = '') {
 
     const thumbSrc = pet.type === 'procedural' ? 'assets/pets/zoth-neon.jpg' : pet.image;
     card.innerHTML = `
-      <img src="${thumbSrc}" class="gallery-card-thumb" style="border-color:${pet.primary};" onerror="this.src='assets/pets/zoth-neon.jpg'">
-      <div class="gallery-card-name" style="color:${pet.primary};">${pet.name}</div>
-      <div class="gallery-card-role">${pet.role}</div>
+      <img src="${thumbSrc}" class="gallery-card-thumb" style="border-color:${safeColor(pet.primary)};" data-fallback="assets/pets/zoth-neon.jpg" alt="${escapeHtml(pet.name)}">
+      <div class="gallery-card-name" style="color:${safeColor(pet.primary)};">${escapeHtml(pet.name)}</div>
+      <div class="gallery-card-role">${escapeHtml(pet.role)}</div>
     `;
     galleryGrid.appendChild(card);
   });
@@ -1175,3 +1187,30 @@ setTimeout(() => {
   showSpeech(activePet.greeting, `● ${activePet.name.toUpperCase()} // ${activePet.badge}`);
   if (isVoiceEnabled) speak(activePet.greeting);
 }, 600);
+// Delegated UI actions (replaces all inline onclick/onerror attributes).
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  const a = el.dataset.action;
+  if (a === 'status-modal') toggleStatusModal();
+  else if (a === 'voice') toggleVoice();
+  else if (a === 'gallery') toggleGallery();
+  else if (a === 'pin') togglePin();
+  else if (a === 'compact') toggleCompact();
+  else if (a === 'close') window.close();
+  else if (a === 'hide-speech') hideSpeech();
+  else if (a === 'poke') triggerPoke();
+  else if (a === 'spell') castFamiliarSpell();
+  else if (a === 'praise') triggerPraise();
+  else if (a === 'feed') triggerFeed();
+  else if (a === 'distill') triggerDistill();
+  else if (a === 'ask') sendChatQuery();
+  else if (a === 'launch') window.launch(el.dataset.app);
+});
+document.addEventListener('error', (e) => {
+  const img = e.target && e.target.closest ? e.target.closest('img[data-fallback]') : null;
+  if (img && !img.dataset.fbkDone) {
+    img.dataset.fbkDone = '1';
+    img.src = img.dataset.fallback;
+  }
+}, true);

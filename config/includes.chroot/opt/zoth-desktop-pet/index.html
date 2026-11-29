@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>ZothOS Desktop Pet HUD — Alchemical Companions</title>
   <style>
     * {
@@ -734,31 +735,31 @@
   <div class="container" id="pet-container">
 
     <!-- Affinity & Bond Mini Status Pill -->
-    <div class="affinity-pill" id="affinity-pill" onclick="toggleStatusModal()" title="Companion Dossier & Stats. Click to view details!">
+    <div class="affinity-pill" id="affinity-pill" data-action="status-modal" title="Companion Dossier & Stats. Click to view details!">
       <span>💖</span>
       <span class="affinity-level" id="affinity-text">Lv. 1 · 10%</span>
     </div>
 
     <!-- Top Corner Controls -->
     <div class="controls-bar">
-      <div class="ctrl-btn" id="voice-btn" onclick="toggleVoice()" title="Toggle Voice Speech Output (espeak-ng)">🔇</div>
-      <div class="ctrl-btn" onclick="toggleGallery()" title="Select Companion Familiar">🎨</div>
-      <div class="ctrl-btn" id="pin-btn" onclick="togglePin()" title="Pin Always on Top">📌</div>
-      <div class="ctrl-btn" id="compact-btn" onclick="toggleCompact()" title="Toggle Compact Mode">➖</div>
-      <div class="ctrl-btn close" onclick="window.close()" title="Dismiss Companion">&times;</div>
+      <div class="ctrl-btn" id="voice-btn" data-action="voice" title="Toggle Voice Speech Output (espeak-ng)">🔇</div>
+      <div class="ctrl-btn" data-action="gallery" title="Select Companion Familiar">🎨</div>
+      <div class="ctrl-btn" id="pin-btn" data-action="pin" title="Pin Always on Top">📌</div>
+      <div class="ctrl-btn" id="compact-btn" data-action="compact" title="Toggle Compact Mode">➖</div>
+      <div class="ctrl-btn close" data-action="close" title="Dismiss Companion">&times;</div>
     </div>
 
     <!-- Speech Bubble Overlay -->
     <div class="speech-bubble" id="speech-bubble">
       <div class="bubble-header">
         <div class="bubble-agent" id="bubble-agent">● FAMILIAR</div>
-        <div class="bubble-close" onclick="hideSpeech()">&times;</div>
+        <div class="bubble-close" data-action="hide-speech">&times;</div>
       </div>
       <div id="bubble-text">Alchemical sovereign companion ready.</div>
     </div>
 
     <!-- Floating Mascot Outer Shell -->
-    <div class="mascot-wrapper" onclick="triggerPoke()">
+    <div class="mascot-wrapper" data-action="poke">
       <div class="holo-ring"></div>
       <div class="holo-ring-inner"></div>
       <div class="orb-core" id="orb-core">
@@ -776,23 +777,23 @@
 
     <!-- Familiar Spells & Quick Actions Bar -->
     <div class="spells-bar" id="spells-bar">
-      <div class="spell-btn" id="spell-primary" onclick="castFamiliarSpell()">⚡ Horizon Radar</div>
-      <div class="pet-action-btn" onclick="triggerPraise()" title="Pet & Praise (Boost Bond)">💖 Praise</div>
-      <div class="pet-action-btn" onclick="triggerFeed()" title="Feed Ether / Coffee">☕ Feed</div>
-      <div class="pet-action-btn" onclick="triggerDistill()" title="Alchemical Transmutation & Cache Purge">🔮 Distill</div>
+      <div class="spell-btn" id="spell-primary" data-action="spell">⚡ Horizon Radar</div>
+      <div class="pet-action-btn" data-action="praise" title="Pet & Praise (Boost Bond)">💖 Praise</div>
+      <div class="pet-action-btn" data-action="feed" title="Feed Ether / Coffee">☕ Feed</div>
+      <div class="pet-action-btn" data-action="distill" title="Alchemical Transmutation & Cache Purge">🔮 Distill</div>
     </div>
 
     <!-- Fast Local AI Interactive Chat Drawer -->
     <div class="chat-drawer" id="chat-drawer">
       <input type="text" class="chat-input" id="chat-input" placeholder="Ask your companion..." onkeydown="handleChatKey(event)">
-      <button class="chat-btn" onclick="sendChatQuery()">ASK</button>
+      <button class="chat-btn" data-action="ask">ASK</button>
     </div>
 
     <!-- Pet Gallery Selector Overlay Drawer -->
     <div class="pet-gallery-overlay" id="pet-gallery">
       <div class="gallery-header">
         <div class="gallery-title">◈ PANTHEON FAMILIARS (20) ◈</div>
-        <div class="ctrl-btn" onclick="toggleGallery()">&times;</div>
+        <div class="ctrl-btn" data-action="gallery">&times;</div>
       </div>
       <input type="text" class="gallery-search" id="gallery-search" placeholder="Search familiars by name or badge..." oninput="filterGallery(this.value)">
       <div class="gallery-grid" id="gallery-grid">
@@ -804,10 +805,10 @@
     <div class="status-modal-overlay" id="status-modal">
       <div class="status-header">
         <div class="status-title">◈ COMPANION DOSSIER ◈</div>
-        <div class="ctrl-btn" onclick="toggleStatusModal()">&times;</div>
+        <div class="ctrl-btn" data-action="status-modal">&times;</div>
       </div>
       <div class="status-avatar-row">
-        <img src="assets/pets/zoth-neon.jpg" class="status-avatar" id="modal-avatar" onerror="this.src='assets/pets/zoth-neon.jpg'">
+        <img src="assets/pets/zoth-neon.jpg" class="status-avatar" id="modal-avatar" data-fallback="assets/pets/zoth-neon.jpg">
         <div class="status-meta">
           <div class="status-name" id="modal-pet-name">All-Seeing Eye</div>
           <div class="status-rank" id="modal-pet-rank">Novice Familiar · Rank 1</div>
@@ -841,34 +842,34 @@
         </div>
       </div>
       <div style="display:flex;gap:6px;margin-top:auto;">
-        <button class="chat-btn" style="flex:1;" onclick="triggerPraise()">💖 PRAISE</button>
-        <button class="chat-btn" style="flex:1;" onclick="triggerFeed()">☕ FEED</button>
-        <button class="chat-btn" style="flex:1;" onclick="triggerDistill()">🔮 DISTILL</button>
+        <button class="chat-btn" style="flex:1;" data-action="praise">💖 PRAISE</button>
+        <button class="chat-btn" style="flex:1;" data-action="feed">☕ FEED</button>
+        <button class="chat-btn" style="flex:1;" data-action="distill">🔮 DISTILL</button>
       </div>
     </div>
 
     <!-- Right-Click Context Menu -->
     <div class="pet-menu" id="pet-menu">
-      <div class="menu-item" onclick="toggleStatusModal()">📊 Companion Dossier / Stats</div>
-      <div class="menu-item" onclick="toggleGallery()">🎨 Switch Companion (20)</div>
-      <div class="menu-item" onclick="castFamiliarSpell()">🔮 Cast Familiar Spell</div>
-      <div class="menu-item" onclick="triggerDistill()">✨ Alchemical Transmutation</div>
+      <div class="menu-item" data-action="status-modal">📊 Companion Dossier / Stats</div>
+      <div class="menu-item" data-action="gallery">🎨 Switch Companion (20)</div>
+      <div class="menu-item" data-action="spell">🔮 Cast Familiar Spell</div>
+      <div class="menu-item" data-action="distill">✨ Alchemical Transmutation</div>
       <div class="menu-sep"></div>
-      <div class="menu-item" onclick="launch('cockpit')">🎛️ ZothOS Cockpit</div>
-      <div class="menu-item" onclick="launch('studio')">⚡ Zoth Studio Pro</div>
-      <div class="menu-item" onclick="launch('sentinel')">🛡️ Sentinel HUD</div>
-      <div class="menu-item" onclick="launch('doctor')">🩺 System Doctor</div>
-      <div class="menu-item" onclick="launch('soundtrack')">🎵 Soundtrack Engine</div>
-      <div class="menu-item" onclick="launch('fastfetch')">📊 Fastfetch Specs</div>
-      <div class="menu-item" onclick="launch('nexus')">🛠️ Zoth Tool Nexus</div>
-      <div class="menu-item" onclick="launch('hexstrike')">⚔️ HexStrike Terminal</div>
-      <div class="menu-item" onclick="launch('ghost')">👻 NullAI Ghostmode</div>
-      <div class="menu-item" onclick="launch('vault')">🛡️ Sovereign Vault</div>
+      <div class="menu-item" data-action="launch" data-app="cockpit">🎛️ ZothOS Cockpit</div>
+      <div class="menu-item" data-action="launch" data-app="studio">⚡ Zoth Studio Pro</div>
+      <div class="menu-item" data-action="launch" data-app="sentinel">🛡️ Sentinel HUD</div>
+      <div class="menu-item" data-action="launch" data-app="doctor">🩺 System Doctor</div>
+      <div class="menu-item" data-action="launch" data-app="soundtrack">🎵 Soundtrack Engine</div>
+      <div class="menu-item" data-action="launch" data-app="fastfetch">📊 Fastfetch Specs</div>
+      <div class="menu-item" data-action="launch" data-app="nexus">🛠️ Zoth Tool Nexus</div>
+      <div class="menu-item" data-action="launch" data-app="hexstrike">⚔️ HexStrike Terminal</div>
+      <div class="menu-item" data-action="launch" data-app="ghost">👻 NullAI Ghostmode</div>
+      <div class="menu-item" data-action="launch" data-app="vault">🛡️ Sovereign Vault</div>
       <div class="menu-sep"></div>
-      <div class="menu-item" onclick="toggleVoice()">🔊 Toggle Voice Speech</div>
-      <div class="menu-item" onclick="togglePin()">📌 Toggle Pin</div>
-      <div class="menu-item" onclick="toggleCompact()">➖ Compact Mode</div>
-      <div class="menu-item" onclick="window.close()" style="color:#f43f5e;">&#10005; Dismiss Companion</div>
+      <div class="menu-item" data-action="voice">🔊 Toggle Voice Speech</div>
+      <div class="menu-item" data-action="pin">📌 Toggle Pin</div>
+      <div class="menu-item" data-action="compact">➖ Compact Mode</div>
+      <div class="menu-item" data-action="close" style="color:#f43f5e;">&#10005; Dismiss Companion</div>
     </div>
 
   </div>
