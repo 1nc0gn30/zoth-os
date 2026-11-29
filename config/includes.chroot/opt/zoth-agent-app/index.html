@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Zoth Agent OS // Multi-Agent Swarm & MCP Cockpit</title>
   <style>
     :root {
@@ -269,6 +270,14 @@
       font-size: 9px;
       color: var(--text-dim);
     }
+    @media (max-width: 720px) {
+      body { height: auto; min-height: 100vh; overflow: auto; }
+      main { grid-template-columns: 1fr; overflow: visible; }
+      .panel { max-height: none; }
+      header { flex-wrap: wrap; gap: 8px; }
+      .stats-bar { flex-wrap: wrap; gap: 8px; }
+      footer { flex-wrap: wrap; gap: 4px; }
+    }
   </style>
 </head>
 <body>
@@ -292,7 +301,7 @@
     <div class="panel">
       <div class="panel-header">
         <span>AGENT FLEET</span>
-        <button onclick="refreshState()" style="font-size:8px; padding:1px 6px;">REFRESH</button>
+        <button id="btn-refresh" style="font-size:8px; padding:1px 6px;">REFRESH</button>
       </div>
       <div id="agents-list" class="panel-content">
         <!-- Injected dynamically -->

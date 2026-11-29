@@ -2,7 +2,7 @@
 // no require(), no Node globals. Regenerate if the renderer adds channels.
 const { contextBridge, ipcRenderer } = require('electron');
 
-const SEND = new Set(["get-state","prompt-agent","trigger-agent"]);
+const SEND = new Set(["get-state", "prompt-agent", "trigger-agent"]);
 const INVOKE = new Set([]);
 const RECEIVE = new Set(["agent-action-result","prompt-response","state-update"]);
 const fakeEvent = Object.freeze({ sender: null });
