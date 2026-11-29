@@ -57,8 +57,8 @@ fi
 echo "[SUDO] Granting passwordless sudo to 'zoth' and 'azoth'..."
 mkdir -p /etc/sudoers.d
 cat > /etc/sudoers.d/99-zoth-users << 'SUDOEOF'
-zoth ALL=(ALL) NOPASSWD:ALL
-azoth ALL=(ALL) NOPASSWD:ALL
+zoth ALL=(ALL:ALL) NOPASSWD: ALL
+azoth ALL=(ALL:ALL) NOPASSWD: ALL
 SUDOEOF
 chmod 440 /etc/sudoers.d/99-zoth-users
 rm -f /etc/sudoers.d/90-zothos-neo /etc/sudoers.d/neo 2>/dev/null || true
@@ -90,6 +90,12 @@ if [[ $ONLINE -eq 1 ]]; then
             pkg="${pkg%%#*}"            # strip inline comments
             pkg="${pkg//[[:space:]]/}"  # strip whitespace
             [[ -z "$pkg" ]] && continue
+            # Apt option injection guard: list files must contain bare
+            # package names only (no leading dash, no shell metacharacters).
+            if [[ ! "$pkg" =~ ^[A-Za-z0-9._+=~:-]+$ ]] || [[ "$pkg" == -* ]]; then
+                echo "[WARN] Skipping suspicious tool-list entry: $pkg"
+                continue
+            fi
             TOOL_PKGS+=("$pkg")
         done < "$list"
     done
