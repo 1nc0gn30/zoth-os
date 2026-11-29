@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>ZOTHOS Sovereign Documentation Codex</title>
   <style>
     :root {
@@ -302,6 +303,11 @@
     .badge-emerald { background: rgba(0, 255, 157, 0.15); color: var(--emerald); border: 1px solid var(--emerald); }
     .badge-cyan { background: rgba(0, 229, 255, 0.15); color: var(--cyan); border: 1px solid var(--cyan); }
     .badge-red { background: rgba(255, 51, 85, 0.15); color: var(--red); border: 1px solid var(--red); }
+    @media (max-width: 720px) {
+      body { flex-direction: column; overflow: auto; height: auto; min-height: 100vh; }
+      .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); max-height: 46vh; overflow-y: auto; }
+      .content-area { padding: 20px 16px; overflow: visible; }
+    }
   </style>
 </head>
 <body>
@@ -360,9 +366,9 @@
             <span class="badge badge-emerald" style="margin-left:6px;">62 GOD-MODE WORKSTATIONS READY</span>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap;">
-            <button onclick="window.setZothAsciiMode('braille')" style="background:rgba(212,175,55,0.18); border:1px solid var(--gold); color:var(--gold-bright); padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:700;">Braille Matrix</button>
-            <button onclick="window.setZothAsciiMode('ascii')" style="background:rgba(0,255,157,0.12); border:1px solid var(--emerald); color:var(--emerald); padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:700;">ASCII Torus</button>
-            <button onclick="window.copyZothAsciiFrame(this)" style="background:rgba(0,229,255,0.12); border:1px solid var(--cyan); color:var(--cyan); padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:700;">Copy ASCII Frame</button>
+            <button data-action="ascii-mode" data-mode="braille" style="background:rgba(212,175,55,0.18); border:1px solid var(--gold); color:var(--gold-bright); padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:700;">Braille Matrix</button>
+            <button data-action="ascii-mode" data-mode="ascii" style="background:rgba(0,255,157,0.12); border:1px solid var(--emerald); color:var(--emerald); padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:700;">ASCII Torus</button>
+            <button data-action="ascii-copy" style="background:rgba(0,229,255,0.12); border:1px solid var(--cyan); color:var(--cyan); padding:4px 10px; border-radius:4px; cursor:pointer; font-size:11px; font-weight:700;">Copy ASCII Frame</button>
           </div>
         </div>
         <pre id="zothCodexAsciiStage" style="margin:0; padding:12px; background:#030508; border:1px solid rgba(255,255,255,0.08); border-radius:6px; font-family:'JetBrains Mono',monospace; font-size:10px; line-height:1.15; color:var(--gold-bright); overflow:hidden; user-select:all;"></pre>
@@ -498,7 +504,7 @@ zoth-studio --browser
 
 # Trigger instant Studio update / rebuild:
 zoth-studio --update</code>
-        <button class="copy-btn" onclick="copy('zoth-studio')">Copy</button>
+        <button class="copy-btn" data-action="copy" data-text="zoth-studio">Copy</button>
       </div>
 
       <h3>Key Workstations & Capabilities (62/62 God-Mode Coverage)</h3>
@@ -530,7 +536,7 @@ cd ~/NullAITech/zoth-studio-v2
 npm run dev
 # production preview:
 npm run build && npm run test:routes</code>
-        <button class="copy-btn" onclick="copy('cd ~/NullAITech/zoth-studio-v2 && npm run dev')">Copy</button>
+        <button class="copy-btn" data-action="copy" data-text="cd ~/NullAITech/zoth-studio-v2 && npm run dev">Copy</button>
       </div>
       <p>OS showcase route is <code>/zoth-os</code>. Primary CTA is <strong>https://zothos.nullai.tech</strong>. WebGen is <code>/webgen</code>. Memory daemon is <code>127.0.0.1:8094</code>.</p>
     </section>
@@ -563,11 +569,11 @@ npm run build && npm run test:routes</code>
       </div>
       <div class="code-block">
         <span>zoth-mcp status</span>
-        <button onclick="copy('zoth-mcp status')">Copy</button>
+        <button data-action="copy" data-text="zoth-mcp status">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-mcp enable &lt;name&gt;</span>
-        <button onclick="copy('zoth-mcp enable ')">Copy</button>
+        <button data-action="copy" data-text="zoth-mcp enable ">Copy</button>
       </div>
       <p>Spend, send, deploy, and cloud-control servers stay disabled (Stripe, Slack, PayPal, Netlify, HexStrike, and the rest of that ring).</p>
     </section>
@@ -578,11 +584,11 @@ npm run build && npm run test:routes</code>
       <p class="section-subtitle">Local Remix foundry on 127.0.0.1:5173. GitHub 1nc0gn30/zoth-webgen. Folder ~/NullAITech/bolt.diy.</p>
       <div class="code-block">
         <span>bolt-diy</span>
-        <button onclick="copy('bolt-diy')">Copy</button>
+        <button data-action="copy" data-text="bolt-diy">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-webgen</span>
-        <button onclick="copy('zoth-webgen')">Copy</button>
+        <button data-action="copy" data-text="zoth-webgen">Copy</button>
       </div>
       <p>Menu: 1=dev :5173, 2=ollama :11434, 3=electron:dev, 4=edit .env.local, 5=git pull. Do not deploy WebGen. Studio pages: <code>/webgen</code> and <code>/webgen/docs</code>.</p>
     </section>
@@ -593,11 +599,11 @@ npm run build && npm run test:routes</code>
       <p class="section-subtitle">Federated memory viewer. Daemon on 127.0.0.1:8094.</p>
       <div class="code-block">
         <span>zoth-memory</span>
-        <button onclick="copy('zoth-memory')">Copy</button>
+        <button data-action="copy" data-text="zoth-memory">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-neuro-memory</span>
-        <button onclick="copy('zoth-neuro-memory')">Copy</button>
+        <button data-action="copy" data-text="zoth-neuro-memory">Copy</button>
       </div>
       <p>Repo <code>NullAITech/neuro-memory-daemon</code>. Studio catalog id <code>neuro-memory-daemon</code>.</p>
     </section>
@@ -638,15 +644,15 @@ npm run build && npm run test:routes</code>
       <h3>Essential Vault Commands</h3>
       <div class="code-block">
         <span>zoth-vault status</span>
-        <button onclick="copy('zoth-vault status')">Copy</button>
+        <button data-action="copy" data-text="zoth-vault status">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-vault set OPENAI_API_KEY sk-... --provider openai</span>
-        <button onclick="copy('zoth-vault set OPENAI_API_KEY sk-... --provider openai')">Copy</button>
+        <button data-action="copy" data-text="zoth-vault set OPENAI_API_KEY sk-... --provider openai">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-vault run -- aider</span>
-        <button onclick="copy('zoth-vault run -- aider')">Copy</button>
+        <button data-action="copy" data-text="zoth-vault run -- aider">Copy</button>
       </div>
     </section>
 
@@ -676,7 +682,7 @@ npm run build && npm run test:routes</code>
       <p>All coding agents can be pointed directly at the local Ollama instance for 100% offline, private air-gapped programming:</p>
       <div class="code-block">
         <span>aider --model ollama_chat/qwen2.5-coder</span>
-        <button onclick="copy('aider --model ollama_chat/qwen2.5-coder')">Copy</button>
+        <button data-action="copy" data-text="aider --model ollama_chat/qwen2.5-coder">Copy</button>
       </div>
     </section>
 
@@ -699,15 +705,15 @@ npm run build && npm run test:routes</code>
       <h3>Quick Launch Commands</h3>
       <div class="code-block">
         <span>zoth-netlify</span>
-        <button onclick="copy('zoth-netlify')">Copy</button>
+        <button data-action="copy" data-text="zoth-netlify">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-streamlit</span>
-        <button onclick="copy('zoth-streamlit')">Copy</button>
+        <button data-action="copy" data-text="zoth-streamlit">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-chrome</span>
-        <button onclick="copy('zoth-chrome')">Copy</button>
+        <button data-action="copy" data-text="zoth-chrome">Copy</button>
       </div>
     </section>
 
@@ -752,15 +758,15 @@ npm run build && npm run test:routes</code>
       <h3>Quick Privacy Commands</h3>
       <div class="code-block">
         <span>tor-browser</span>
-        <button onclick="copy('tor-browser')">Copy</button>
+        <button data-action="copy" data-text="tor-browser">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-ghost start</span>
-        <button onclick="copy('zoth-ghost start')">Copy</button>
+        <button data-action="copy" data-text="zoth-ghost start">Copy</button>
       </div>
       <div class="code-block">
         <span>zoth-netkill</span>
-        <button onclick="copy('zoth-netkill')">Copy</button>
+        <button data-action="copy" data-text="zoth-netkill">Copy</button>
       </div>
     </section>
 
@@ -792,7 +798,7 @@ npm run build && npm run test:routes</code>
       <p>Run <code>zoth-mode toggle</code> to instantly flip between your Sovereign Gold master environment and Ghostmode Stealth:</p>
       <div class="code-block">
         <span>zoth-mode toggle</span>
-        <button onclick="copy('zoth-mode toggle')">Copy</button>
+        <button data-action="copy" data-text="zoth-mode toggle">Copy</button>
       </div>
     </section>
 
@@ -808,7 +814,7 @@ npm run build && npm run test:routes</code>
       <p>Equipped with an alchemical Calamares installation suite featuring automated LUKS disk encryption, Btrfs subvolumes, and UEFI/GRUB configuration.</p>
       <div class="code-block">
         <span>launch-calamares</span>
-        <button onclick="copy('launch-calamares')">Copy</button>
+        <button data-action="copy" data-text="launch-calamares">Copy</button>
       </div>
     </section>
 
@@ -864,7 +870,7 @@ npm run build && npm run test:routes</code>
 
       <div class="code-block">
         <span>zoth-soundtrack</span>
-        <button onclick="copy('zoth-soundtrack')">Copy</button>
+        <button data-action="copy" data-text="zoth-soundtrack">Copy</button>
       </div>
     </section>
 
@@ -908,76 +914,6 @@ npm run build && npm run test:routes</code>
 
   </main>
 
-  <script>
-    function copy(text) {
-      navigator.clipboard.writeText(text);
-      const btn = event.target;
-      const orig = btn.textContent;
-      btn.textContent = 'Copied!';
-      setTimeout(() => btn.textContent = orig, 1500);
-    }
-
-    const navItems = document.querySelectorAll('.nav-item');
-    const sections = document.querySelectorAll('.doc-section');
-
-    navItems.forEach(item => {
-      item.addEventListener('click', () => {
-        navItems.forEach(n => n.classList.remove('active'));
-        sections.forEach(s => s.classList.remove('active'));
-        item.classList.add('active');
-        const target = item.dataset.target;
-        const targetSection = document.getElementById(target);
-        if (targetSection) targetSection.classList.add('active');
-      });
-    });
-
-    const filterInput = document.getElementById('filterInput');
-    filterInput.addEventListener('input', (e) => {
-      const q = e.target.value.toLowerCase().trim();
-      navItems.forEach(item => {
-        const text = item.textContent.toLowerCase();
-        item.style.display = text.includes(q) ? 'flex' : 'none';
-      });
-    });
-
-    // 60FPS Deterministic ASCII & Braille Sovereign Kernel Synth
-    (function() {
-      const stage = document.getElementById('zothCodexAsciiStage');
-      if (!stage) return;
-      const ramps = {
-        braille: ' \u2801\u2803\u2807\u280f\u281f\u283f\u287f\u28ff',
-        ascii: ' .,:;+*?%S#@'
-      };
-      let mode = 'braille';
-      let t = 0;
-      window.setZothAsciiMode = function(m) { mode = m; };
-      window.copyZothAsciiFrame = function(btn) {
-        navigator.clipboard.writeText(stage.textContent);
-        const orig = btn.textContent;
-        btn.textContent = 'Frame Copied!';
-        setTimeout(() => { btn.textContent = orig; }, 1400);
-      };
-      function tick() {
-        t += 0.04;
-        const ramp = ramps[mode] || ramps.braille;
-        const cols = 76, rows = 14;
-        let out = 'ZOTHOS v3.2 // 60FPS SOVEREIGN KERNEL MATRIX // MODE=' + mode.toUpperCase() + ' // t=' + t.toFixed(2) + 's\n';
-        for (let r = 0; r < rows; r++) {
-          const ny = (r / (rows - 1)) * 2 - 1;
-          for (let c = 0; c < cols; c++) {
-            const nx = ((c / (cols - 1)) * 2 - 1) * 1.9;
-            const d = Math.hypot(nx, ny);
-            const ang = Math.atan2(ny, nx);
-            const v = Math.max(0, Math.min(0.99, 0.5 + 0.35 * Math.cos(d * 8 - t * 2.6 + Math.sin(ang * 4)) + 0.15 * Math.sin(nx * 5 + t)));
-            out += ramp[Math.floor(v * ramp.length)];
-          }
-          if (r < rows - 1) out += '\n';
-        }
-        stage.textContent = out;
-        requestAnimationFrame(tick);
-      }
-      requestAnimationFrame(tick);
-    })();
-  </script>
+  <script src="codex.js"></script>
 </body>
 </html>
