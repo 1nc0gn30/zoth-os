@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# ZothOS Session Selector — SDDM autologin session router (audit #148).
+# Picks the autologin Session from the GRUB kernel cmdline at boot:
+#   zoth_session=lite  ->  zothos-lite.desktop (amnesic lite session)
+#   anything else      ->  plasmax11.desktop (full Plasma session)
+# ZOTH_SDDM_CONF / ZOTH_CMDLINE override the live paths for testing only.
+set -u
+CONF="${ZOTH_SDDM_CONF:-/etc/sddm.conf.d/autologin.conf}"
+CMDLINE="${ZOTH_CMDLINE:-/proc/cmdline}"
+[ ! -f "$CONF" ] && exit 0
+[ ! -r "$CMDLINE" ] && exit 0
+
+if grep -qw "zoth_session=lite" "$CMDLINE"; then
+    WANT="zothos-lite.desktop"
+else
+    WANT="plasmax11.desktop"
+fi
+
+if grep -q "^Session=" "$CONF"; then
+    sed -i "s|^Session=.*|Session=${WANT}|" "$CONF"
+else
+    # No Session key (fresh template): append under [Autologin] so the
+    # router never fails open to an unknown default session.
+    if grep -q "^\[Autologin\]" "$CONF"; then
+        sed -i "/^\[Autologin\]/a Session=${WANT}" "$CONF"
+    else
+        printf '\n[Autologin]\nSession=%s\n' "$WANT" >>"$CONF"
+    fi
+fi
+logger -t zoth-session-selector "Selected session ${WANT}"
