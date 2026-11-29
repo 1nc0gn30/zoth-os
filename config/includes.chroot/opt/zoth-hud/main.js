@@ -263,7 +263,7 @@ function getSystemTelemetry() {
                 s.on('timeout', () => { s.destroy(); res(false); });
                 s.on('error', () => res(false));
               });
-              Promise.all([checkP(3000), checkP(8125), checkP(8151), checkP(8145), checkP(8096)]).then(([studioUp, civUp, obsUp, liteUp, vlrUp]) => {
+              Promise.all([checkP(3000), checkP(8125), checkP(8151), checkP(8145), checkP(8096), checkP(11434)]).then(([studioUp, civUp, obsUp, liteUp, vlrUp, ollamaUp]) => {
                 // Uptime
                 let uptimeStr = '0h 00m';
                 try {
@@ -308,11 +308,11 @@ function getSystemTelemetry() {
                     civ: civUp,
                     obsidian: obsUp,
                     lite: liteUp,
-                    vaelor: vlrUp
+                    vaelor: vlrUp,
+                    ollama: ollamaUp
                   },
                   torActive,
-                  sentinelActive: true,
-                  aiModel: 'llama3.2:latest',
+                  aiModel: { name: 'llama3.2:latest', online: ollamaUp },
                   uptime: uptimeStr
                 });
               });
@@ -376,42 +376,79 @@ function createWindow() {
 }
 
 // ── IPC Handlers ────────────────────────────────────────────────
+// Hardening rule: renderer input NEVER reaches a shell. Validated values go
+// through execFile argv arrays only; fixed strings keep exec (no input).
+const { execFile } = require('child_process');
+const IFACE_RE = /^[A-Za-z0-9_.:-]{1,15}$/;
+const PID_RE = /^\d{1,7}$/;
+const SAFE_NAME_RE = /^[\w .\-+()]{1,14}$/;
+function validIface(v) { return typeof v === 'string' && IFACE_RE.test(v); }
+function randomMac() {
+  // Locally-administered unicast MAC from CSPRNG (replaces the old
+  // hexdump/cut shell pipeline with no subprocess at all).
+  const b = require('crypto').randomBytes(6);
+  b[0] = (b[0] & 0xfe) | 0x02;
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join(':');
+}
+function safeName(v) { return (typeof v === 'string' && SAFE_NAME_RE.test(v)) ? v : 'process'; }
+function notify(summary, body, urgent) {
+  const args = ['-i', '/usr/share/pixmaps/zothos.png'];
+  if (urgent) args.push('-u', 'critical');
+  args.push(String(summary), String(body));
+  execFile('notify-send', args, () => {});
+}
+
 ipcMain.on('randomize-mac', (event, iface) => {
-  if (typeof iface !== 'string' || !/^[A-Za-z0-9_.:-]{1,15}$/.test(iface)) { console.warn('[zoth] rejected interface name'); return; }
-  exec(`sudo macchanger -r ${iface} || (sudo ip link set dev ${iface} down && sudo ip link set dev ${iface} address 02:$(hexdump -n5 -e'/1 ":%02x"' /dev/urandom | cut -c2-) && sudo ip link set dev ${iface} up)`, (err) => {
-    exec(`notify-send -i /usr/share/pixmaps/zothos.png "[+] MAC CLOAKED" "Interface ${iface} spoofed"`);
+  if (!validIface(iface)) { console.warn('[zoth] rejected interface name'); return; }
+  execFile('sudo', ['macchanger', '-r', iface], (err) => {
+    if (!err) { notify('[+] MAC CLOAKED', `Interface ${iface} spoofed`); return; }
+    execFile('sudo', ['ip', 'link', 'set', 'dev', iface, 'down'], () => {
+      execFile('sudo', ['ip', 'link', 'set', 'dev', iface, 'address', randomMac()], () => {
+        execFile('sudo', ['ip', 'link', 'set', 'dev', iface, 'up'], () => {
+          notify('[+] MAC CLOAKED', `Interface ${iface} spoofed`);
+        });
+      });
+    });
   });
 });
 
 ipcMain.on('renew-dhcp', (event, iface) => {
-  exec(`sudo nmcli device reapply ${iface} || (sudo dhclient -r ${iface} && sudo dhclient ${iface})`, (err) => {
-    exec(`notify-send -i /usr/share/pixmaps/zothos.png "[+] IP RENEWED" "DHCP lease refreshed on ${iface}"`);
+  if (!validIface(iface)) { console.warn('[zoth] rejected interface name'); return; }
+  execFile('sudo', ['nmcli', 'device', 'reapply', iface], (err) => {
+    if (!err) { notify('[+] IP RENEWED', `DHCP lease refreshed on ${iface}`); return; }
+    execFile('sudo', ['dhclient', '-r', iface], () => {
+      execFile('sudo', ['dhclient', iface], () => {
+        notify('[+] IP RENEWED', `DHCP lease refreshed on ${iface}`);
+      });
+    });
   });
 });
 
 ipcMain.on('cloak-all', (event) => {
-  exec("sudo /usr/local/bin/zoth-ghost start", (err) => {
+  execFile('sudo', ['/usr/local/bin/zoth-ghost', 'start'], () => {
     currentWanInfo.lastCheck = 0;
     pollWanStatus();
   });
 });
 
 ipcMain.on('rotate-ip', (event) => {
-  exec("sudo /usr/local/bin/zoth-ghost change", (err) => {
+  execFile('sudo', ['/usr/local/bin/zoth-ghost', 'change'], () => {
     currentWanInfo.lastCheck = 0;
     pollWanStatus();
   });
 });
 
-ipcMain.on('kill-process', (event, { pid, name }) => {
-  exec(`kill -9 ${pid}`, (err) => {
-    exec(`notify-send -u critical "[!] PROCESS TERMINATED" "Terminated ${name} (PID ${pid})"`);
+ipcMain.on('kill-process', (event, payload) => {
+  const pid = String((payload && payload.pid) || '');
+  if (!PID_RE.test(pid)) { console.warn('[zoth] rejected kill pid'); return; }
+  const name = safeName(payload && payload.name);
+  execFile('kill', ['-9', pid], () => {
+    notify('[!] PROCESS TERMINATED', `Terminated ${name} (PID ${pid})`, true);
   });
 });
 
 ipcMain.on('toggle-tor', (event, active) => {
-  const cmd = active ? "sudo /usr/local/bin/zoth-ghost stop" : "sudo /usr/local/bin/zoth-ghost start";
-  exec(cmd, () => {
+  execFile('sudo', ['/usr/local/bin/zoth-ghost', active ? 'stop' : 'start'], () => {
     currentWanInfo.lastCheck = 0;
     pollWanStatus();
   });
@@ -444,15 +481,19 @@ ipcMain.on('launch-tool', (event, cmd) => {
     'nexus': '/usr/local/bin/zoth-tool-nexus',
     'cockpit': '/usr/local/bin/zoth-cockpit'
   };
-  if (allowed[cmd]) {
+  if (typeof cmd === 'string' && Object.hasOwn(allowed, cmd)) {
     exec(`nohup ${allowed[cmd]} >/dev/null 2>&1 &`);
+  } else {
+    console.warn('[zoth] rejected launch-tool key');
   }
 });
 
-ipcMain.on('resize-window', (event, { height }) => {
+ipcMain.on('resize-window', (event, payload) => {
+  const h = Math.round(Number(payload && payload.height));
+  if (!Number.isFinite(h)) { console.warn('[zoth] rejected resize height'); return; }
   if (mainWindow && !mainWindow.isDestroyed()) {
     const [w] = mainWindow.getSize();
-    mainWindow.setSize(w, height, true);
+    mainWindow.setSize(w, Math.max(68, Math.min(1200, h)), true);
   }
 });
 
@@ -482,8 +523,8 @@ app.on('window-all-closed', () => {
 });
 
 // --- ZOTHOS navigation guard -------------------------------------------------
-// Windows run with nodeIntegration, so a remote page loaded into one would get
-// full Node (RCE). Keep every window on local files; open web links externally.
+// Defense in depth (nodeIntegration is off, but a remote page must never load
+// here regardless). Keep every window on local files; open web links externally.
 {
   const { app: __gApp, shell: __gShell } = require('electron');
   const __isLocal = (u) => typeof u === 'string' && (u.startsWith('file://') || u.startsWith('devtools://') || u === 'about:blank');

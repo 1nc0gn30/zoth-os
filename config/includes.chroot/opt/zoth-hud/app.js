@@ -1,4 +1,16 @@
-const ipcRenderer = window.zothIpc; // preload bridge (contextIsolation)
+// Preload bridge (contextIsolation). The no-op fallback only ever engages
+// outside Electron (e.g. headless preview) — inside the app the real bridge
+// is always present. It also lets the page load with zero console errors.
+const ipcRenderer = window.zothIpc || { send() {}, on() {}, once() {} };
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 // ── Theme State ─────────────────────────────────────────────────
 const THEMES = ['emerald', 'ghost', 'gold', 'cyan'];
@@ -160,12 +172,12 @@ ipcRenderer.on('telemetry-update', (event, data) => {
       row.className = 'proc-row';
       row.innerHTML = `
         <div class="proc-info">
-          <span class="proc-pid">PID ${proc.pid}</span>
-          <span class="proc-name">${proc.name}</span>
+          <span class="proc-pid">PID ${escapeHtml(proc.pid)}</span>
+          <span class="proc-name">${escapeHtml(proc.name)}</span>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
-          <span class="proc-metric">${proc.cpu.toFixed(1)}% CPU</span>
-          <button class="pill-btn danger" style="padding:1px 6px; font-size:7px;" onclick="killProc('${proc.pid}', '${proc.name}', event)">KILL</button>
+          <span class="proc-metric">${Number(proc.cpu).toFixed(1)}% CPU</span>
+          <button class="pill-btn danger" style="padding:1px 6px; font-size:7px;" data-kill-pid="${escapeHtml(proc.pid)}" data-kill-name="${escapeHtml(proc.name)}">KILL</button>
         </div>
       `;
       listEl.appendChild(row);
@@ -194,12 +206,12 @@ ipcRenderer.on('telemetry-update', (event, data) => {
       row.className = 'proc-row';
       row.innerHTML = `
         <div class="proc-info">
-          <span class="proc-pid">PID ${proc.pid}</span>
-          <span class="proc-name">${proc.name}</span>
+          <span class="proc-pid">PID ${escapeHtml(proc.pid)}</span>
+          <span class="proc-name">${escapeHtml(proc.name)}</span>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
-          <span class="proc-metric" style="color:var(--secondary)">${Math.round(proc.rssMB)}MB (${proc.mem.toFixed(1)}%)</span>
-          <button class="pill-btn danger" style="padding:1px 6px; font-size:7px;" onclick="killProc('${proc.pid}', '${proc.name}', event)">KILL</button>
+          <span class="proc-metric" style="color:var(--secondary)">${Math.round(Number(proc.rssMB))}MB (${Number(proc.mem).toFixed(1)}%)</span>
+          <button class="pill-btn danger" style="padding:1px 6px; font-size:7px;" data-kill-pid="${escapeHtml(proc.pid)}" data-kill-name="${escapeHtml(proc.name)}">KILL</button>
         </div>
       `;
       listEl.appendChild(row);
@@ -229,15 +241,15 @@ ipcRenderer.on('telemetry-update', (event, data) => {
       entry.innerHTML = `
         <div class="iface-top">
           <div style="display:flex; align-items:center; gap:6px;">
-            <span class="iface-badge">[${ident.iface}]</span>
-            <span class="iface-ip">${ident.ip}</span>
+            <span class="iface-badge">[${escapeHtml(ident.iface)}]</span>
+            <span class="iface-ip">${escapeHtml(ident.ip)}</span>
           </div>
           <div class="iface-actions">
-            <button class="pill-btn" style="font-size:7.5px; padding:1px 6px;" onclick="renewDhcp('${ident.iface}', event)">RENEW</button>
-            <button class="pill-btn" style="font-size:7.5px; padding:1px 6px; border-color:var(--primary-glow); color:var(--primary);" onclick="spoofMac('${ident.iface}', event)">SPOOF</button>
+            <button class="pill-btn" style="font-size:7.5px; padding:1px 6px;" data-renew-iface="${escapeHtml(ident.iface)}">RENEW</button>
+            <button class="pill-btn" style="font-size:7.5px; padding:1px 6px; border-color:var(--primary-glow); color:var(--primary);" data-spoof-iface="${escapeHtml(ident.iface)}">SPOOF</button>
           </div>
         </div>
-        <div class="iface-mac">HW MAC: ${ident.mac}</div>
+        <div class="iface-mac">HW MAC: ${escapeHtml(ident.mac)}</div>
       `;
       ifaceList.appendChild(entry);
     });
@@ -278,32 +290,42 @@ ipcRenderer.on('telemetry-update', (event, data) => {
 
   document.getElementById('hud-uptime').textContent = `UPTIME: ${data.uptime}`;
 
+  // Sentinel badge + model line are LIVE (ollama :11434 probe), never static.
+  const ollamaOnline = !!(data.daemons && data.daemons.ollama);
+  const modelName = (data.aiModel && data.aiModel.name) || 'llama3.2:latest';
+  document.getElementById('sentinel-status').textContent = ollamaOnline ? '● ACTIVE' : '○ STANDBY';
+  document.getElementById('sentinel-model').textContent =
+    `Neural Core: ${modelName} (ollama) — ${ollamaOnline ? 'online' : 'unreachable'}`;
+
   // Mini Ticker Updates
   document.getElementById('mini-cpu').textContent = `CPU: ${cpuPct.toFixed(1)}%`;
   document.getElementById('mini-ram').textContent = `RAM: ${ramUsed.toFixed(1)}G`;
   document.getElementById('mini-net').textContent = `NET: ▼${data.net.rxKB.toFixed(0)}K`;
 });
 
-// ── Interactive Actions ─────────────────────────────────────────
-window.killProc = function(pid, name, event) {
-  if (event) event.stopPropagation();
-  ipcRenderer.send('kill-process', { pid, name });
-};
-
-window.renewDhcp = function(iface, event) {
-  if (event) event.stopPropagation();
-  ipcRenderer.send('renew-dhcp', iface);
-};
-
-window.spoofMac = function(iface, event) {
-  if (event) event.stopPropagation();
-  ipcRenderer.send('randomize-mac', iface);
-};
-
-window.launchHudTool = function(toolKey, event) {
-  if (event) event.stopPropagation();
-  ipcRenderer.send('launch-tool', toolKey);
-};
+// ── Interactive Actions (delegated, capture phase) ────────────────────
+// One capture-phase listener replaces all inline onclick handlers: no string
+// interpolation into code, and stopPropagation() still beats the card-drawer
+// bubble toggles below. Buttons carry plain data-* attributes.
+document.addEventListener('click', (event) => {
+  const btn = event.target && event.target.closest
+    ? event.target.closest('[data-kill-pid],[data-renew-iface],[data-spoof-iface],[data-launch-tool]')
+    : null;
+  if (!btn) return;
+  event.stopPropagation();
+  if (btn.hasAttribute('data-kill-pid')) {
+    ipcRenderer.send('kill-process', {
+      pid: btn.getAttribute('data-kill-pid'),
+      name: btn.getAttribute('data-kill-name'),
+    });
+  } else if (btn.hasAttribute('data-renew-iface')) {
+    ipcRenderer.send('renew-dhcp', btn.getAttribute('data-renew-iface'));
+  } else if (btn.hasAttribute('data-spoof-iface')) {
+    ipcRenderer.send('randomize-mac', btn.getAttribute('data-spoof-iface'));
+  } else if (btn.hasAttribute('data-launch-tool')) {
+    ipcRenderer.send('launch-tool', btn.getAttribute('data-launch-tool'));
+  }
+}, true);
 
 // ── Drawer Toggles ──────────────────────────────────────────────
 document.getElementById('card-cpu').addEventListener('click', () => {

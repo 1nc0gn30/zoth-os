@@ -4,9 +4,16 @@
   "description": "ZothOS Apex Cyber-Alchemical Glassmorphic Desktop Telemetry HUD",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "test": "node --test tests/"
   },
-  "keywords": ["zothos", "cyberpunk", "hud", "telemetry", "system-monitor"],
+  "keywords": [
+    "zothos",
+    "cyberpunk",
+    "hud",
+    "telemetry",
+    "system-monitor"
+  ],
   "author": "NullAI Tech // ZothOS",
   "license": "MIT"
 }
