@@ -4,7 +4,8 @@
   "description": "Zoth Magical Gold Aura — cursor-following alchemical glow overlay on the OS layer",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "test": "node --test tests/"
   },
   "author": "ZothOS Team",
   "license": "GPL-3.0"

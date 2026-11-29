@@ -13,15 +13,19 @@ app.on('child-process-gone', (event, details) => {
 });
 
 // ── Zoth Gold Aura — OS-layer magical gold glow that follows the cursor ─────
-// Transparent, always-on-top, click-through overlay. The RENDERER polls the
-// true X11 cursor itself (via xdotool + nodeIntegration) because the main
-// process often has no DISPLAY. This window never steals input: it is
-// click-through, so clicks fall through to the desktop.
+// Transparent, always-on-top, click-through overlay. The MAIN process polls
+// the cursor (Wayland zoth-cursor-daemon HTTP 9989, xdotool fallback) over a
+// fixed-argv execFile / loopback-only HTTP fetch and serves coordinates to
+// the renderer over the allowlisted 'glow-cursor' IPC channel. The renderer
+// has no Node, no direct network access, and window runs with webSecurity on.
+// This window never steals input: it is click-through, so clicks fall
+// through to the desktop.
 
 let glowWindow = null;
 
-let COLOR = process.env.ZOTH_GLOW_COLOR || '#ffd700';      // default gold
-let INTENSITY = parseInt(process.env.ZOTH_GLOW_INTENSITY || '70', 10);
+let COLOR = (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(process.env.ZOTH_GLOW_COLOR || '')
+  ? process.env.ZOTH_GLOW_COLOR : '#ffd700');   // default gold
+let INTENSITY = Math.max(0, Math.min(100, parseInt(process.env.ZOTH_GLOW_INTENSITY || '70', 10) || 70));
 let ENABLED = true;
 
 function log(...a) { try { console.log('[zoth-gold-glow]', ...a); } catch (e) {} }
@@ -45,13 +49,20 @@ function createGlowWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
-      contextIsolation: true,
-      webSecurity: false
+      contextIsolation: true
     }
   });
 
   glowWindow.setAlwaysOnTop(true, 'screen-saver', 1);
   glowWindow.setIgnoreMouseEvents(true);   // click-through (forward is macOS/Win only)
+  // Push launch-time state (env color/intensity) so ZOTH_GLOW_* actually takes effect.
+  glowWindow.webContents.on('did-finish-load', () => {
+    if (glowWindow && !glowWindow.isDestroyed()) {
+      glowWindow.webContents.send('aura-color', { color: COLOR });
+      glowWindow.webContents.send('aura-intensity', { intensity: INTENSITY });
+      glowWindow.webContents.send('aura-state', { enabled: ENABLED });
+    }
+  });
   glowWindow.loadFile(path.join(__dirname, 'index.html'));
 
   glowWindow.on('ready-to-show', () => { glowWindow.showInactive(); });
@@ -59,8 +70,45 @@ function createGlowWindow() {
 }
 
 // ── IPC: toggle / recolor from a launcher or keybind ───────────────────────
-// Cursor position for the renderer (it no longer has child_process).
-// Fixed argv, no shell, no renderer-supplied input.
+// Cursor position for the renderer (it has no child_process, no fetch).
+// Fixed argv, no shell, no renderer-supplied input. Prefers the Wayland
+// zoth-cursor-daemon on loopback-only HTTP; falls back to xdotool; else null.
+const CURSOR_HTTP = {
+  host: process.env.ZOTH_CURSOR_HOST || '127.0.0.1',
+  port: parseInt(process.env.ZOTH_CURSOR_PORT || '9989', 10) || 9989,
+  path: '/'
+};
+function cursorFromDaemon() {
+  return new Promise((resolve) => {
+    const req = require('http').get({ ...CURSOR_HTTP, timeout: 800 }, (res) => {
+      let body = '';
+      res.on('data', (c) => { body += c; if (body.length > 512) req.destroy(); });
+      res.on('end', () => {
+        try {
+          const d = JSON.parse(body);
+          if (d && typeof d.x === 'number' && typeof d.y === 'number') return resolve({ x: d.x, y: d.y });
+        } catch (e) {}
+        resolve(null);
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+}
+function cursorFromXdotool() {
+  return new Promise((resolve) => {
+    require('child_process').execFile('xdotool', ['getmouselocation', '--shell'], { timeout: 1000 }, (err, stdout) => {
+      if (err) return resolve(null);
+      const r = {};
+      String(stdout).trim().split('\n').forEach((l) => {
+        const [k, val] = l.split('=');
+        if (k && val) r[k.toLowerCase()] = parseInt(val, 10);
+      });
+      resolve((r.x != null && r.y != null && !isNaN(r.x) && !isNaN(r.y)) ? { x: r.x, y: r.y } : null);
+    });
+  });
+}
+ipcMain.handle('glow-cursor', async () => (await cursorFromDaemon()) || (await cursorFromXdotool()));
 ipcMain.handle('glow-mouse-location', () => new Promise((resolve) => {
   require('child_process').execFile('xdotool', ['getmouselocation', '--shell'], { timeout: 1000 }, (err, stdout) => resolve(err ? '' : String(stdout)));
 }));
@@ -71,7 +119,9 @@ ipcMain.on('glow-toggle', () => {
   log('toggled ->', ENABLED ? 'ON' : 'OFF');
 });
 ipcMain.on('glow-recolor', (_e, color) => {
-  COLOR = color || '#ffd700';
+  // Strict #rgb / #rrggbb validation: anything else falls back to gold so a
+  // malformed sender can never inject into the renderer's gradient strings.
+  COLOR = (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(color || '') ? color : '#ffd700');
   if (glowWindow && !glowWindow.isDestroyed()) glowWindow.webContents.send('aura-color', { color: COLOR });
   log('color ->', COLOR);
 });
@@ -82,8 +132,8 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 // --- ZOTHOS navigation guard -------------------------------------------------
-// Windows run with nodeIntegration, so a remote page loaded into one would get
-// full Node (RCE). Keep every window on local files; open web links externally.
+// Defense in depth (nodeIntegration is off, but a remote page must never load
+// here regardless). Keep every window on local files; open web links externally.
 {
   const { app: __gApp, shell: __gShell } = require('electron');
   const __isLocal = (u) => typeof u === 'string' && (u.startsWith('file://') || u.startsWith('devtools://') || u === 'about:blank');

@@ -3,8 +3,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const SEND = new Set([]);
-const INVOKE = new Set(["glow-mouse-location"]);
-const RECEIVE = new Set(["aura-color","aura-state"]);
+const INVOKE = new Set(["glow-cursor", "glow-mouse-location"]);
+const RECEIVE = new Set(["aura-color","aura-state","aura-intensity"]);
 const fakeEvent = Object.freeze({ sender: null });
 const wrap = (cb) => (_event, ...args) => cb(fakeEvent, ...args);
 

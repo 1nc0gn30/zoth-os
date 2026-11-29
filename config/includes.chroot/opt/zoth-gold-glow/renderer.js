@@ -100,32 +100,32 @@ function updateCursorTarget(nx, ny) {
   lastX = nx; lastY = ny; lastT = now;
 }
 
+// Cursor comes ONLY from the main process over the allowlisted IPC bridge
+// (main polls the Wayland cursor daemon / xdotool itself). This page makes
+// no network requests of its own, so the window runs with webSecurity on.
+function parseXdotool(stdout) {
+  const r = {};
+  String(stdout || '').trim().split('\n').forEach((l) => {
+    const [k, val] = l.split('=');
+    if (k && val) r[k.toLowerCase()] = parseInt(val, 10);
+  });
+  if (r.x != null && r.y != null && !isNaN(r.x) && !isNaN(r.y)) updateCursorTarget(r.x, r.y);
+}
+
 function pollCursor() {
-  if (pollBusy) return;
+  if (pollBusy || !ipcRenderer || !ipcRenderer.invoke) return;
   pollBusy = true;
-  fetch('http://127.0.0.1:9989/', { cache: 'no-store' })
-    .then(r => r.json())
-    .then(data => {
+  ipcRenderer.invoke('glow-cursor')
+    .then((pos) => {
       pollBusy = false;
-      if (data && typeof data.x === 'number' && typeof data.y === 'number') {
-        updateCursorTarget(data.x, data.y);
+      if (pos && typeof pos.x === 'number' && typeof pos.y === 'number') {
+        updateCursorTarget(pos.x, pos.y);
+      } else {
+        // Legacy string channel (older main): parse-or-hold, never throw.
+        ipcRenderer.invoke('glow-mouse-location').then(parseXdotool).catch(() => {});
       }
     })
-    .catch(() => {
-      pollBusy = false;
-      if (ipcRenderer && ipcRenderer.invoke) {
-        ipcRenderer.invoke('glow-mouse-location').then((stdout) => {
-          if (stdout) {
-            const r = {};
-            String(stdout).trim().split('\n').forEach((l) => {
-              const [k, val] = l.split('=');
-              if (k && val) r[k.toLowerCase()] = parseInt(val);
-            });
-            if (r.x != null && r.y != null) updateCursorTarget(r.x, r.y);
-          }
-        }).catch(() => {});
-      }
-    });
+    .catch(() => { pollBusy = false; });
 }
 setInterval(pollCursor, 20);   // 50 Hz non-blocking poll
 
@@ -133,6 +133,10 @@ setInterval(pollCursor, 20);   // 50 Hz non-blocking poll
 if (ipcRenderer && ipcRenderer.on) {
   ipcRenderer.on('aura-state', (_e, s) => { enabled = !!s.enabled; });
   ipcRenderer.on('aura-color', (_e, s) => { colorHex = s.color || '#ffd700'; });
+  ipcRenderer.on('aura-intensity', (_e, s) => {
+    const v = parseInt(s && s.intensity, 10);
+    if (!isNaN(v)) intensity = Math.max(0, Math.min(100, v));
+  });
 }
 
 // ── Color helpers ────────────────────────────────────────────────────────────
