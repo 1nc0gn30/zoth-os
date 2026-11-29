@@ -1,4 +1,16 @@
-const ipcRenderer = window.zothIpc; // preload bridge (contextIsolation)
+// Preload bridge (contextIsolation). The no-op fallback only ever engages
+// outside Electron (e.g. headless preview) — inside the app the real bridge
+// is always present. It also lets the page load with zero console errors.
+const ipcRenderer = window.zothIpc || { send() {}, on() {}, once() {} };
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 let tools = [];
 let bundles = {};
@@ -105,21 +117,41 @@ function updateTelemetry() {
 }
 
 // ── Filters & Tabs ───────────────────────────────────────────────────────────
-window.switchTab = function(tabName) {
+function switchTab(tabName) {
   currentTab = tabName;
   document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.classList.toggle('active', btn.id === `tab-${tabName}`);
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
   });
   render();
-};
+}
 
-window.setStatusFilter = function(filter) {
+function setStatusFilter(filter) {
   statusFilter = filter;
   document.querySelectorAll('.filter-chip').forEach(btn => {
-    btn.classList.toggle('active', btn.id === `filter-${filter}`);
+    btn.classList.toggle('active', btn.getAttribute('data-filter') === filter);
   });
   render();
-};
+}
+
+// One delegated listener replaces all inline handlers: tool commands contain
+// spaces and quotes (e.g. python3 -c "import …"), so they travel as escaped
+// data-* attributes and resolve by id/cmd — never string-interpolated code.
+document.addEventListener('click', (event) => {
+  const btn = event.target && event.target.closest ? event.target.closest('[data-action]') : null;
+  if (!btn) return;
+  const action = btn.getAttribute('data-action');
+  if (action === 'tab') switchTab(btn.getAttribute('data-tab'));
+  else if (action === 'filter') setStatusFilter(btn.getAttribute('data-filter'));
+  else if (action === 'refresh') refreshTools();
+  else if (action === 'run-launch') launchTool(btn.getAttribute('data-cmd'));
+  else if (action === 'run-install') installSingleTool(btn.getAttribute('data-id'));
+  else if (action === 'run-bundle') installBundle(btn.getAttribute('data-id'));
+  else if (action === 'install-all') installAllMissing();
+  else if (action === 'fix-permissions') fixPermissions();
+  else if (action === 'open-tui') openTerminalTUI();
+  else if (action === 'toggle-drawer') toggleDrawer();
+  else if (action === 'clear-logs') clearLogs();
+});
 
 // ── Rendering View ───────────────────────────────────────────────────────────
 function render() {
@@ -153,22 +185,22 @@ function renderToolsView() {
     container.innerHTML = `
       <div style="grid-column: 1 / -1; padding: 48px; text-align: center; color: var(--text-dim);">
         <div style="font-size: 26px; color: var(--gold); margin-bottom: 10px;">✦ NO MATCHING TOOLS FOUND ✦</div>
-        <div style="font-size: 12px;">No tools match your active filter criteria: "<strong>${searchQuery || statusFilter}</strong>"</div>
+        <div style="font-size: 12px;">No tools match your active filter criteria: "<strong>${escapeHtml(searchQuery || statusFilter)}</strong>"</div>
       </div>
     `;
     return;
   }
 
   container.innerHTML = filtered.map(t => `
-    <div class="tool-card" id="card-${t.id}">
+    <div class="tool-card" id="card-${escapeHtml(t.id)}">
       <div class="card-top">
-        <div class="tool-name">${t.name}</div>
-        <div class="domain-tag ${t.domain}">${t.domain}</div>
+        <div class="tool-name">${escapeHtml(t.name)}</div>
+        <div class="domain-tag ${escapeHtml(t.domain)}">${escapeHtml(t.domain)}</div>
       </div>
-      <div class="tool-desc">${t.desc}</div>
+      <div class="tool-desc">${escapeHtml(t.desc)}</div>
       <div class="tool-recipe">
         <span style="color:var(--gold); font-size:8px;">📦</span>
-        <span>${t.pkg || t.cmd}</span>
+        <span>${escapeHtml(t.pkg || t.cmd)}</span>
       </div>
       <div class="card-bottom">
         <div class="status-badge ${t.installed ? 'ready' : 'missing'}">
@@ -176,8 +208,8 @@ function renderToolsView() {
         </div>
         <div>
           ${t.installed
-            ? `<button class="btn-tool btn-launch" onclick="launchTool('${t.cmd}')">LAUNCH 🚀</button>`
-            : `<button class="btn-tool btn-install" onclick="installSingleTool('${t.id}')">INSTALL ⬇</button>`
+            ? `<button class="btn-tool btn-launch" data-action="run-launch" data-cmd="${escapeHtml(t.cmd)}">LAUNCH 🚀</button>`
+            : `<button class="btn-tool btn-install" data-action="run-install" data-id="${escapeHtml(t.id)}">INSTALL ⬇</button>`
           }
         </div>
       </div>
@@ -197,19 +229,19 @@ function renderBundlesView() {
       <div class="bundle-card">
         <div>
           <div class="b-header">
-            <div class="b-tag">${b.tag}</div>
-            <div class="b-count">${b.installedCount} / ${b.count} READY (${pct}%)</div>
+            <div class="b-tag">${escapeHtml(b.tag)}</div>
+            <div class="b-count">${escapeHtml(String(b.installedCount))} / ${escapeHtml(String(b.count))} READY (${pct}%)</div>
           </div>
           <div class="b-title">
-            <span>${b.icon}</span>
-            <span>${b.label}</span>
+            <span>${escapeHtml(b.icon)}</span>
+            <span>${escapeHtml(b.label)}</span>
           </div>
-          <div class="b-desc">${b.desc}</div>
+          <div class="b-desc">${escapeHtml(b.desc)}</div>
           <div class="b-progress-wrap">
             <div class="b-progress-fill" style="width: ${pct}%"></div>
           </div>
           <div class="b-chips">
-            ${b.tools.slice(0, 12).map(name => `<span class="b-chip">${name}</span>`).join('')}
+            ${b.tools.slice(0, 12).map(name => `<span class="b-chip">${escapeHtml(name)}</span>`).join('')}
             ${b.tools.length > 12 ? `<span class="b-chip" style="color:var(--gold)">+${b.tools.length - 12} more</span>` : ''}
           </div>
         </div>
@@ -217,7 +249,7 @@ function renderBundlesView() {
           <div class="status-badge ${isReady ? 'ready' : 'missing'}">
             ${isReady ? '✦ 100% OPERATIONAL' : `${b.count - b.installedCount} TO PROVISION`}
           </div>
-          <button class="btn-action ${isReady ? '' : 'btn-master'}" onclick="installBundle('${b.id}')">
+          <button class="btn-action ${isReady ? '' : 'btn-master'}" data-action="run-bundle" data-id="${escapeHtml(b.id)}">
             ${isReady ? 'RE-SYNC BUNDLE' : 'INSTALL BUNDLE'}
           </button>
         </div>
@@ -227,19 +259,19 @@ function renderBundlesView() {
 }
 
 // ── Action Handlers ──────────────────────────────────────────────────────────
-window.launchTool = function(cmd) {
+function launchTool(cmd) {
   ipcRenderer.send('launch-tool', cmd);
 };
 
-window.installSingleTool = function(toolId) {
+function installSingleTool(toolId) {
   ipcRenderer.send('install-tool', toolId);
 };
 
-window.installBundle = function(bundleId) {
+function installBundle(bundleId) {
   ipcRenderer.send('install-all', `bundle:${bundleId}`);
 };
 
-window.installAllMissing = function() {
+function installAllMissing() {
   if (currentTab !== 'all' && currentTab !== 'bundles') {
     ipcRenderer.send('install-all', `domain:${currentTab}`);
   } else {
@@ -247,12 +279,12 @@ window.installAllMissing = function() {
   }
 };
 
-window.fixPermissions = function() {
+function fixPermissions() {
   showDrawer('✦ REPAIRING ZOTHOS ENVIRONMENT & PERMISSIONS...');
   ipcRenderer.send('fix-permissions');
 };
 
-window.openTerminalTUI = function() {
+function openTerminalTUI() {
   ipcRenderer.send('launch-tool', 'zoth-tool-nexus --tui');
 };
 
@@ -262,11 +294,11 @@ function showDrawer(title) {
   logDrawer.classList.add('active');
 }
 
-window.toggleDrawer = function() {
+function toggleDrawer() {
   logDrawer.classList.toggle('active');
 };
 
-window.clearLogs = function() {
+function clearLogs() {
   logBody.textContent = '';
 };
 

@@ -63,8 +63,17 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
       backdrop-filter: blur(16px);
       box-shadow: 0 4px 24px rgba(0, 0, 0, 0.7);
+    }
+
+    @media (max-width: 760px) {
+      header {
+        align-items: stretch;
+        flex-direction: column;
+      }
     }
 
     .brand-section {
@@ -183,6 +192,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
       font-size: 10px;
     }
 
@@ -579,7 +590,7 @@
     }
 
     .log-header {
-      padding: 10px 20px;
+      padding: 10px 20px; /* MARKER-135 */
       background: rgba(10, 16, 26, 0.95);
       border-bottom: 1px solid rgba(255, 215, 0, 0.25);
       display: flex;
@@ -677,16 +688,16 @@
     </div>
 
     <div class="header-actions">
-      <button class="btn-action btn-master" id="btn-install-all" onclick="installAllMissing()">
+      <button class="btn-action btn-master" id="btn-install-all" data-action="install-all">
         <span>⚡ ONE-CLICK: INSTALL ALL</span>
       </button>
-      <button class="btn-action" onclick="fixPermissions()">
+      <button class="btn-action" data-action="fix-permissions">
         <span>🛡 FIX PERMISSIONS</span>
       </button>
-      <button class="btn-action" onclick="refreshTools()">
+      <button class="btn-action" data-action="refresh">
         <span>🔄 AUDIT / REFRESH</span>
       </button>
-      <button class="btn-action" onclick="openTerminalTUI()">
+      <button class="btn-action" data-action="open-tui">
         <span>🖥 TERMINAL TUI</span>
       </button>
     </div>
@@ -703,9 +714,9 @@
 
     <div class="status-filters">
       <span style="color:var(--text-dim); font-size:9px; margin-right:4px;">FILTER:</span>
-      <button class="filter-chip active" id="filter-all" onclick="setStatusFilter('all')">ALL</button>
-      <button class="filter-chip" id="filter-ready" onclick="setStatusFilter('ready')">READY ONLY</button>
-      <button class="filter-chip" id="filter-missing" onclick="setStatusFilter('missing')">MISSING ONLY</button>
+      <button class="filter-chip active" id="filter-all" data-action="filter" data-filter="all">ALL</button>
+      <button class="filter-chip" id="filter-ready" data-action="filter" data-filter="ready">READY ONLY</button>
+      <button class="filter-chip" id="filter-missing" data-action="filter" data-filter="missing">MISSING ONLY</button>
     </div>
 
     <div style="color:var(--text-dim); font-size:9px;">
@@ -715,18 +726,18 @@
 
   <!-- Filter Tabs -->
   <div class="tabs-bar">
-    <button class="tab-btn active" id="tab-all" onclick="switchTab('all')">ALL TOOLS</button>
-    <button class="tab-btn" id="tab-bundles" onclick="switchTab('bundles')">⚡ CURATED BUNDLES</button>
-    <button class="tab-btn" id="tab-flagship" onclick="switchTab('flagship')">🏛 FLAGSHIPS & CORE</button>
-    <button class="tab-btn" id="tab-ai" onclick="switchTab('ai')">🧠 FRONTIER AI</button>
-    <button class="tab-btn" id="tab-sec" onclick="switchTab('sec')">⚔ OFFENSIVE SEC</button>
-    <button class="tab-btn" id="tab-privacy" onclick="switchTab('privacy')">🛡 PRIVACY & DEFENSE</button>
-    <button class="tab-btn" id="tab-dev" onclick="switchTab('dev')">💻 POLYGLOT DEV</button>
-    <button class="tab-btn" id="tab-web3" onclick="switchTab('web3')">⛓ WEB3 & BLOCKCHAIN</button>
-    <button class="tab-btn" id="tab-media" onclick="switchTab('media')">🎨 MEDIA & 3D</button>
-    <button class="tab-btn" id="tab-infra" onclick="switchTab('infra')">🌐 MESH & INFRA</button>
-    <button class="tab-btn" id="tab-vision" onclick="switchTab('vision')">👁 VISION & OCR</button>
-    <button class="tab-btn" id="tab-docs" onclick="switchTab('docs')">📚 DOCS & PKM</button>
+    <button class="tab-btn active" id="tab-all" data-action="tab" data-tab="all">ALL TOOLS</button>
+    <button class="tab-btn" id="tab-bundles" data-action="tab" data-tab="bundles">⚡ CURATED BUNDLES</button>
+    <button class="tab-btn" id="tab-flagship" data-action="tab" data-tab="flagship">🏛 FLAGSHIPS & CORE</button>
+    <button class="tab-btn" id="tab-ai" data-action="tab" data-tab="ai">🧠 FRONTIER AI</button>
+    <button class="tab-btn" id="tab-sec" data-action="tab" data-tab="sec">⚔ OFFENSIVE SEC</button>
+    <button class="tab-btn" id="tab-privacy" data-action="tab" data-tab="privacy">🛡 PRIVACY & DEFENSE</button>
+    <button class="tab-btn" id="tab-dev" data-action="tab" data-tab="dev">💻 POLYGLOT DEV</button>
+    <button class="tab-btn" id="tab-web3" data-action="tab" data-tab="web3">⛓ WEB3 & BLOCKCHAIN</button>
+    <button class="tab-btn" id="tab-media" data-action="tab" data-tab="media">🎨 MEDIA & 3D</button>
+    <button class="tab-btn" id="tab-infra" data-action="tab" data-tab="infra">🌐 MESH & INFRA</button>
+    <button class="tab-btn" id="tab-vision" data-action="tab" data-tab="vision">👁 VISION & OCR</button>
+    <button class="tab-btn" id="tab-docs" data-action="tab" data-tab="docs">📚 DOCS & PKM</button>
   </div>
 
   <!-- Main View Grid -->
@@ -748,8 +759,8 @@
       </div>
       <div class="progress-pct" id="progress-text">0% (0/0)</div>
       <div class="log-controls">
-        <button class="btn-log" onclick="clearLogs()">CLEAR</button>
-        <button class="btn-log" onclick="toggleDrawer()">CLOSE</button>
+        <button class="btn-log" data-action="clear-logs">CLEAR</button>
+        <button class="btn-log" data-action="toggle-drawer">CLOSE</button>
       </div>
     </div>
     <div class="log-stream" id="log-body"></div>

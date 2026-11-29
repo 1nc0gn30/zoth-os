@@ -1,10 +1,11 @@
 {
   "name": "zoth-tool-nexus-app",
   "version": "3.5.0",
-  "description": "Zoth Tool Nexus — Sovereign cyber app store & Kali and Parrot security tools orchestrator",
+  "description": "Zoth Tool Nexus \u2014 Sovereign cyber app store & Kali and Parrot security tools orchestrator",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "test": "node --test tests/"
   },
   "author": "ZothOS Team <nexus@nullai.tech>",
   "license": "GPL-3.0"

@@ -334,8 +334,7 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
-      contextIsolation: true,
-      webSecurity: false
+      contextIsolation: true
     }
   });
 
@@ -778,8 +777,9 @@ ipcMain.on('install-all', (event, filter) => {
 });
 
 // --- ZOTHOS navigation guard -------------------------------------------------
-// Windows run with nodeIntegration, so a remote page loaded into one would get
-// full Node (RCE). Keep every window on local files; open web links externally.
+// Defense in depth (nodeIntegration is off, and the renderer makes zero direct
+// network requests — every tool/install op travels over the IPC bridge).
+// Keep every window on local files; open web links externally.
 {
   const { app: __gApp, shell: __gShell } = require('electron');
   const __isLocal = (u) => typeof u === 'string' && (u.startsWith('file://') || u.startsWith('devtools://') || u === 'about:blank');
