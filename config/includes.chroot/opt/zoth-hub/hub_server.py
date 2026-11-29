@@ -107,6 +107,25 @@ def probe_tcp_port(port: Optional[int], timeout: float = TCP_PROBE_TIMEOUT_SEC) 
             pass
 
 
+def _display_path(p: Optional[str]) -> Optional[str]:
+    """Abbreviate the operator's own home dir to `~` for any API-facing string.
+
+    Full paths stay server-side (launch argv); the JSON catalog and DOM never
+    carry a literal home directory.
+    """
+    if not p:
+        return p
+    try:
+        home = str(Path.home())
+        if p == home:
+            return "~"
+        if p.startswith(home + "/"):
+            return "~/" + p[len(home) + 1:]
+    except Exception:
+        pass
+    return p
+
+
 def _is_browser_capable(item: Dict[str, Any]) -> bool:
     exec_type = str(item.get("execution_type") or "")
     live_url = str(item.get("live_url") or "")
@@ -133,7 +152,7 @@ def inspect_item(item: Dict[str, Any]) -> Dict[str, Any]:
     elif detected_bin:
         status = "installed_cli"
         status_label = "Installed"
-        runtime_summary = f"Binary installed at {detected_bin}"
+        runtime_summary = f"Binary installed at {_display_path(detected_bin)}"
     elif browser_capable:
         status = "browser_ready"
         status_label = "Browser-Ready"
@@ -177,6 +196,10 @@ def probe_catalog(catalog_path: Path = CATALOG_PATH) -> Dict[str, Any]:
     started = time.monotonic()
     with concurrent.futures.ThreadPoolExecutor(max_workers=24) as pool:
         enriched_items = list(pool.map(inspect_item, raw_items))
+    # API-facing scrub: full binary paths stay server-side for launch argv;
+    # the catalog JSON (and hence the DOM) carries only `~`-abbreviated paths.
+    for it in enriched_items:
+        it["detected_bin"] = _display_path(it.get("detected_bin"))
     probe_ms = round((time.monotonic() - started) * 1000.0, 1)
 
     summary = {
@@ -363,7 +386,10 @@ def make_handler(catalog_path: Path = CATALOG_PATH, public_dir: Path = PUBLIC_DI
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header(
+                "Content-Security-Policy",
+                "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*"
+            )
             self.end_headers()
             self.wfile.write(body)
 
@@ -391,7 +417,10 @@ def make_handler(catalog_path: Path = CATALOG_PATH, public_dir: Path = PUBLIC_DI
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header(
+                "Content-Security-Policy",
+                "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*"
+            )
             self.end_headers()
             self.wfile.write(data)
 
@@ -472,8 +501,25 @@ def make_handler(catalog_path: Path = CATALOG_PATH, public_dir: Path = PUBLIC_DI
             except ValueError:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
                 return
-            if length <= 0 or length > 8192:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Request body missing or too large"})
+            if length <= 0:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Request body missing"})
+                return
+            if length > 8192:
+                # Bounded drain-then-413: consume at most 64 KiB so a
+                # keep-alive connection stays framed, then refuse loudly
+                # (413, connection closed) instead of misparsing the next
+                # request or buffering an unbounded body.
+                remaining = min(length, 65536)
+                try:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(8192, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                except OSError:
+                    pass
+                self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Request body too large"})
+                self.close_connection = True
                 return
 
             raw_body = self.rfile.read(length)
