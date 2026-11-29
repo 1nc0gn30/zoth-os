@@ -1,4 +1,16 @@
-const ipcRenderer = window.zothIpc; // preload bridge (contextIsolation)
+// Preload bridge (contextIsolation). No-op stub when opened outside Electron
+// (plain browser preview) so boot refreshes never throw.
+const ipcRenderer = window.zothIpc || { send() {}, on() {}, once() {} };
+
+// Escape untrusted strings (device descriptors, RPC error text) before HTML.
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 // UI DOM Elements
 const termOutput = document.getElementById('term-output');
@@ -132,7 +144,7 @@ ipcRenderer.on('crypto-metrics-update', (event, res) => {
     row.className = 'price-row';
     row.innerHTML = `
       <div>
-        <div class="coin-name">${a.name}</div>
+        <div class="coin-name">${escapeHtml(a.name)}</div>
         <div class="coin-change ${change >= 0 ? 'up' : 'down'}">${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(2)}%</div>
       </div>
       <div class="coin-price">$${a.data.usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
@@ -214,17 +226,17 @@ ipcRenderer.on('rpc-nodes-update', (event, { results }) => {
 
     card.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <div style="font-size:11px; font-weight:800; color:var(--text);">${n.name}</div>
+        <div style="font-size:11px; font-weight:800; color:var(--text);">${escapeHtml(n.name)}</div>
         <span style="font-size:9px; padding:2px 6px; border-radius:4px; font-weight:700; ${isOnline ? 'background:rgba(20,241,149,0.15); color:var(--sol-green);' : 'background:rgba(244,63,94,0.15); color:var(--rose);'}">
           ${isOnline ? 'ONLINE' : 'OFFLINE'}
         </span>
       </div>
-      <div style="font-size:10px; color:var(--cyan); word-break:break-all;">${n.url}</div>
+      <div style="font-size:10px; color:var(--cyan); word-break:break-all;">${escapeHtml(n.url)}</div>
       <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; margin-top:4px;">
-        <span style="color:var(--text-dim);">${n.info}</span>
+        <span style="color:var(--text-dim);">${escapeHtml(n.info)}</span>
         <span style="font-weight:700; color:var(--gold);">${n.latency !== null ? n.latency + ' ms' : 'TIMEOUT'}</span>
       </div>
-      ${n.type === 'solana' && isOnline ? `<button style="font-size:8.5px; padding:3px 6px; margin-top:4px;" onclick="runCmd('solana config set --url ${n.url}')">SET AS ACTIVE CLI RPC</button>` : ''}
+      ${n.type === 'solana' && isOnline ? `<button type="button" style="font-size:8.5px; padding:3px 6px; margin-top:4px;" data-action="runcmd" data-cmd="solana config set --url ${escapeHtml(n.url)}">SET AS ACTIVE CLI RPC</button>` : ''}
     `;
     container.appendChild(card);
   });
@@ -299,3 +311,21 @@ refreshMetrics();
 refreshWallet();
 refreshGas();
 setInterval(refreshMetrics, 10000);
+
+// Delegated clicks (audit #162): zero inline onclick anywhere.
+document.addEventListener('click', function (ev) {
+  var el = ev.target && ev.target.closest ? ev.target.closest('[data-action]') : null;
+  if (!el) return;
+  var a = el.getAttribute('data-action');
+  if (a === 'tab') { window.switchTab(el.getAttribute('data-tab')); }
+  else if (a === 'runcmd') { window.runCmd(el.getAttribute('data-cmd')); }
+  else if (a === 'clear-term') { window.clearTerm(); }
+  else if (a === 'refresh-wallet') { window.refreshWallet(); }
+  else if (a === 'genkey') { window.generateKey(el.getAttribute('data-type')); }
+  else if (a === 'copy-field') { window.copyField(el.getAttribute('data-field')); }
+  else if (a === 'save-key') { window.saveKeypairFile(); }
+  else if (a === 'refresh-rpc') { window.refreshRPCs(); }
+  else if (a === 'contract-call') { window.executeContractCall(); }
+  else if (a === 'refresh-gas') { window.refreshGas(); }
+  else if (a === 'refresh-metrics') { window.refreshMetrics(); }
+});

@@ -6,6 +6,7 @@ const https = require('https');
 const http = require('http');
 const crypto = require('crypto');
 const url = require('url');
+const { encodeBase58, evmAddressFromPrivateKey } = require('./crypto-util.js');
 
 app.commandLine.appendSwitch('no-sandbox');
 app.commandLine.appendSwitch('disable-gpu-sandbox');
@@ -21,27 +22,7 @@ app.on('child-process-gone', (event, details) => {
 let mainWindow = null;
 let activeProcess = null;
 
-// Base58 encoder for Solana addresses
-const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-function encodeBase58(buffer) {
-  const digits = [0];
-  for (let i = 0; i < buffer.length; i++) {
-    for (let j = 0; j < digits.length; j++) digits[j] <<= 8;
-    digits[0] += buffer[i];
-    let carry = 0;
-    for (let j = 0; j < digits.length; j++) {
-      digits[j] += carry;
-      carry = (digits[j] / 58) | 0;
-      digits[j] %= 58;
-    }
-    while (carry) {
-      digits.push(carry % 58);
-      carry = (carry / 58) | 0;
-    }
-  }
-  for (let i = 0; i < buffer.length && buffer[i] === 0; i++) digits.push(0);
-  return digits.reverse().map(d => ALPHABET[d]).join('');
-}
+// Base58 + EVM derivation live in crypto-util.js (unit-pinned by tests).
 
 function createWindow() {
   const possibleIcons = [
@@ -77,7 +58,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false,
+      // Renderer loads only local files (verified: no remote fetches,
+      // iframes, or webviews) — keep the same-origin policy enforced.
+      webSecurity: true,
     }
   });
 
@@ -234,9 +217,11 @@ ipcMain.on('generate-keypair', (event, { type = 'solana', persist = false }) => 
       let savedPath = null;
       if (persist) {
         const solDir = path.join(process.env.HOME || '/root', '.config/solana');
-        if (!fs.existsSync(solDir)) fs.mkdirSync(solDir, { recursive: true });
+        if (!fs.existsSync(solDir)) fs.mkdirSync(solDir, { recursive: true, mode: 0o700 });
+        else try { fs.chmodSync(solDir, 0o700); } catch (_) { /* best effort */ }
         savedPath = path.join(solDir, `id_${Date.now()}.json`);
-        fs.writeFileSync(savedPath, JSON.stringify(jsonArr), 'utf8');
+        // Secret key material: never world-readable.
+        fs.writeFileSync(savedPath, JSON.stringify(jsonArr), { encoding: 'utf8', mode: 0o600 });
       }
 
       event.reply('keypair-generated', {
@@ -249,11 +234,12 @@ ipcMain.on('generate-keypair', (event, { type = 'solana', persist = false }) => 
         savedPath
       });
     } else {
-      // EVM (Secp256k1) key generator fallback
+      // EVM (secp256k1): correct derivation is keccak256(uncompressed
+      // pubkey[1:])[-20:], never sha256(privkey) (that yields an address
+      // no standard wallet can spend from — audit #162).
       const privBuf = crypto.randomBytes(32);
       const privHex = '0x' + privBuf.toString('hex');
-      const hash = crypto.createHash('sha256').update(privBuf).digest();
-      const addrHex = '0x' + hash.slice(-20).toString('hex');
+      const addrHex = evmAddressFromPrivateKey(privBuf);
 
       event.reply('keypair-generated', {
         success: true,

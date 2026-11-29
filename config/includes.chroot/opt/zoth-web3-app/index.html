@@ -443,11 +443,11 @@
 
   <!-- Navigation Bar -->
   <nav class="tab-bar">
-    <button class="tab-btn active" onclick="switchTab('cli')">⚡ CLI STUDIO & TERMINAL</button>
-    <button class="tab-btn" onclick="switchTab('wallet')">👛 WALLET MANAGER & KEYGEN</button>
-    <button class="tab-btn" onclick="switchTab('rpc')">🌐 RPC & CLUSTER STATUS</button>
-    <button class="tab-btn" onclick="switchTab('contract')">📜 CONTRACT INTERACTION TOOL</button>
-    <button class="tab-btn" onclick="switchTab('gas')">⛽ GAS TRACKER & CALCULATOR</button>
+    <button class="tab-btn active" data-action="tab" data-tab="cli">⚡ CLI STUDIO & TERMINAL</button>
+    <button class="tab-btn" data-action="tab" data-tab="wallet">👛 WALLET MANAGER & KEYGEN</button>
+    <button class="tab-btn" data-action="tab" data-tab="rpc">🌐 RPC & CLUSTER STATUS</button>
+    <button class="tab-btn" data-action="tab" data-tab="contract">📜 CONTRACT INTERACTION TOOL</button>
+    <button class="tab-btn" data-action="tab" data-tab="gas">⛽ GAS TRACKER & CALCULATOR</button>
   </nav>
 
   <!-- Main View Grid -->
@@ -460,18 +460,18 @@
       </div>
       <div class="panel-content">
         <div class="tool-group-title">Solana CLI Actions</div>
-        <button class="tool-btn" onclick="runCmd('solana --version && solana cluster-version')">🔍 Inspect Cluster Version</button>
-        <button class="tool-btn" onclick="runCmd('solana config get')">⚙️ Inspect Solana Config</button>
-        <button class="tool-btn" onclick="runCmd('solana config set --url https://api.devnet.solana.com')">🌐 Switch to Devnet</button>
-        <button class="tool-btn" onclick="runCmd('solana config set --url https://api.mainnet-beta.solana.com')">🚀 Switch to Mainnet-Beta</button>
-        <button class="tool-btn" onclick="runCmd('solana airdrop 2')">💧 Request 2 SOL Devnet Airdrop</button>
-        <button class="tool-btn" onclick="runCmd('solana-keygen new --no-outfile')">🔑 Generate CLI Keypair</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="solana --version && solana cluster-version">🔍 Inspect Cluster Version</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="solana config get">⚙️ Inspect Solana Config</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="solana config set --url https://api.devnet.solana.com">🌐 Switch to Devnet</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="solana config set --url https://api.mainnet-beta.solana.com">🚀 Switch to Mainnet-Beta</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="solana airdrop 2">💧 Request 2 SOL Devnet Airdrop</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="solana-keygen new --no-outfile">🔑 Generate CLI Keypair</button>
 
         <div class="tool-group-title">Smart Contract & EVM</div>
-        <button class="tool-btn" onclick="runCmd('anchor --version 2>/dev/null || echo \"Anchor Framework Ready\"')">⚓ Anchor Solana Suite</button>
-        <button class="tool-btn" onclick="runCmd('spl-token --version 2>/dev/null || echo \"SPL Token CLI Ready\"')">🪙 SPL Token CLI Operations</button>
-        <button class="tool-btn" onclick="runCmd('forge --version 2>/dev/null || echo \"Foundry Forge EVM Ready\"')">🔨 Foundry Forge Suite</button>
-        <button class="tool-btn" onclick="runCmd('cast --version 2>/dev/null || echo \"Foundry Cast CLI Ready\"')">📡 Foundry Cast RPC Client</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="anchor --version 2>/dev/null || echo \"Anchor Framework Ready\"">⚓ Anchor Solana Suite</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="spl-token --version 2>/dev/null || echo \"SPL Token CLI Ready\"">🪙 SPL Token CLI Operations</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="forge --version 2>/dev/null || echo \"Foundry Forge EVM Ready\"">🔨 Foundry Forge Suite</button>
+        <button class="tool-btn" data-action="runcmd" data-cmd="cast --version 2>/dev/null || echo \"Foundry Cast CLI Ready\"">📡 Foundry Cast RPC Client</button>
       </div>
     </div>
 
@@ -483,7 +483,7 @@
           <span>BLOCKCHAIN EXECUTION TERMINAL</span>
           <div style="display:flex; gap:8px; align-items:center;">
             <span id="cmd-status" style="color:var(--gold); font-size:9.5px;">READY</span>
-            <button style="padding:2px 8px; font-size:9px;" onclick="clearTerm()">CLEAR</button>
+            <button style="padding:2px 8px; font-size:9px;" data-action="clear-term">CLEAR</button>
           </div>
         </div>
         <div style="padding:12px; flex:1; display:flex; flex-direction:column;">
@@ -504,7 +504,7 @@
       <div id="view-wallet" class="view-pane">
         <div class="panel-header">
           <span>SOVEREIGN WALLET MANAGER & KEYGEN</span>
-          <button style="font-size:9px; padding:2px 8px;" onclick="refreshWallet()">AUDIT WALLET</button>
+          <button style="font-size:9px; padding:2px 8px;" data-action="refresh-wallet">AUDIT WALLET</button>
         </div>
         <div class="panel-content">
           <!-- Active Local Wallet -->
@@ -516,7 +516,7 @@
             <div id="wallet-address" class="wallet-addr">Auditing keypair...</div>
             <div style="display:flex; justify-content:space-between; align-items:center;">
               <div style="font-size:13px; font-weight:800; color:var(--emerald);" id="wallet-balance">Balance: 0 SOL</div>
-              <button class="cyan" style="font-size:9px; padding:4px 10px;" onclick="runCmd('solana airdrop 2')">💧 AIRDROP 2 SOL</button>
+              <button class="cyan" style="font-size:9px; padding:4px 10px;" data-action="runcmd" data-cmd="solana airdrop 2">💧 AIRDROP 2 SOL</button>
             </div>
           </div>
 
@@ -525,8 +525,8 @@
             <div style="font-size:11px; font-weight:700; color:var(--gold); display:flex; justify-content:space-between; align-items:center;">
               <span>KEYPAIR GENERATOR TOOL</span>
               <div style="display:flex; gap:6px;">
-                <button style="padding:3px 8px; font-size:9px;" onclick="generateKey('solana')">GENERATE SOLANA (ED25519)</button>
-                <button style="padding:3px 8px; font-size:9px;" onclick="generateKey('evm')">GENERATE EVM (SECP256K1)</button>
+                <button style="padding:3px 8px; font-size:9px;" data-action="genkey" data-type="solana">GENERATE SOLANA (ED25519)</button>
+                <button style="padding:3px 8px; font-size:9px;" data-action="genkey" data-type="evm">GENERATE EVM (SECP256K1)</button>
               </div>
             </div>
 
@@ -541,9 +541,9 @@
               <div id="gen-json-box" class="hex-box">// Raw byte array format for ~/.config/solana/id.json will appear here...</div>
 
               <div style="display:flex; gap:8px; margin-top:4px;">
-                <button class="primary" style="flex:1;" onclick="copyField('gen-pubkey')">📋 COPY PUBLIC ADDRESS</button>
-                <button class="cyan" style="flex:1;" onclick="copyField('gen-privkey')">🔑 COPY SECRET KEY</button>
-                <button style="flex:1;" onclick="saveKeypairFile()">💾 SAVE AS SOVEREIGN KEY FILE</button>
+                <button class="primary" style="flex:1;" data-action="copy-field" data-field="gen-pubkey">📋 COPY PUBLIC ADDRESS</button>
+                <button class="cyan" style="flex:1;" data-action="copy-field" data-field="gen-privkey">🔑 COPY SECRET KEY</button>
+                <button style="flex:1;" data-action="save-key">💾 SAVE AS SOVEREIGN KEY FILE</button>
               </div>
             </div>
           </div>
@@ -554,7 +554,7 @@
       <div id="view-rpc" class="view-pane">
         <div class="panel-header">
           <span>RPC & CLUSTER HEALTH MATRIX</span>
-          <button style="font-size:9px; padding:2px 8px;" onclick="refreshRPCs()">PING NODES</button>
+          <button style="font-size:9px; padding:2px 8px;" data-action="refresh-rpc">PING NODES</button>
         </div>
         <div class="panel-content">
           <div style="font-size:10.5px; color:var(--text-dim);">Monitor real-time latency, slot heights, and status across Solana & EVM nodes:</div>
@@ -599,7 +599,7 @@
               </div>
             </div>
 
-            <button class="primary" style="margin-top:4px;" onclick="executeContractCall()">🚀 CALL SMART CONTRACT METHOD</button>
+            <button class="primary" style="margin-top:4px;" data-action="contract-call">🚀 CALL SMART CONTRACT METHOD</button>
 
             <div style="font-size:10px; color:var(--text-dim); margin-top:8px;">RPC RESPONSE DATA:</div>
             <div id="contract-response-box" class="hex-box">// Contract call response payload and decoded format will appear here...</div>
@@ -611,7 +611,7 @@
       <div id="view-gas" class="view-pane">
         <div class="panel-header">
           <span>GAS TRACKER & NETWORK FEE ESTIMATOR</span>
-          <button style="font-size:9px; padding:2px 8px;" onclick="refreshGas()">REFRESH FEES</button>
+          <button style="font-size:9px; padding:2px 8px;" data-action="refresh-gas">REFRESH FEES</button>
         </div>
         <div class="panel-content">
           <div class="card-grid">
@@ -653,7 +653,7 @@
     <div class="panel">
       <div class="panel-header">
         <span>LIVE MARKET MATRIX</span>
-        <button onclick="refreshMetrics()" style="font-size:8px; padding:2px 6px;">SYNC</button>
+        <button data-action="refresh-metrics" style="font-size:8px; padding:2px 6px;">SYNC</button>
       </div>
       <div class="panel-content">
         <div style="font-size:9px; color:var(--text-dim);">REAL-TIME ASSET MATRIX:</div>
