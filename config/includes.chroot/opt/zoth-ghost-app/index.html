@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>NullAI Ghostmode // Sovereign Privacy Fortress</title>
   <style>
     :root {
@@ -168,8 +169,8 @@
       </div>
     </div>
     <div style="display:flex; gap:10px;">
-      <button id="btn-toggle-cloak" class="primary" onclick="toggleCloak()">ENGAGE GHOST CLOAK</button>
-      <button class="danger" onclick="panicScrub()">🚨 PANIC SCRUB</button>
+      <button id="btn-toggle-cloak" class="primary" data-action="cloak">ENGAGE GHOST CLOAK</button>
+      <button class="danger" data-action="panic">🚨 PANIC SCRUB</button>
     </div>
   </header>
 
@@ -185,7 +186,7 @@
       <div class="ip-box">
         <div style="display:flex; justify-content:space-between; font-size:9.5px; color:var(--text-dim);">
           <span>PUBLIC WAN IDENTITY</span>
-          <button style="padding:1px 6px; font-size:8px;" onclick="rotateCircuit()">ROTATE</button>
+          <button style="padding:1px 6px; font-size:8px;" data-action="circuit">ROTATE</button>
         </div>
         <div id="public-ip" class="ip-val" style="color:var(--cyan);">Auditing...</div>
         <div id="tor-badge" style="font-size:9px; font-weight:700; color:var(--red);">[CLEARNET DETECTED]</div>
@@ -201,7 +202,7 @@
     <div class="panel">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <span style="font-size:11px; font-weight:700; color:var(--green);">SOVEREIGN PROTOCOL TELEMETRY</span>
-        <button style="padding:2px 8px; font-size:9px;" onclick="refreshState()">AUDIT NOW</button>
+        <button style="padding:2px 8px; font-size:9px;" data-action="audit">AUDIT NOW</button>
       </div>
       <div id="log-box" class="log-box">[*] Initializing Ghostmode Fortress telemetry...
 [*] Ready to engage sovereign transparent Torification.</div>

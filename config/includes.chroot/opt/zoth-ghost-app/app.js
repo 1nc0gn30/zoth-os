@@ -11,6 +11,12 @@ const btnToggleCloak = document.getElementById('btn-toggle-cloak');
 const ifaceList = document.getElementById('iface-list');
 const logBox = document.getElementById('log-box');
 
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]));
+}
+
 function appendLog(msg) {
   logBox.textContent += '\n' + msg;
   logBox.scrollTop = logBox.scrollHeight;
@@ -51,12 +57,14 @@ ipcRenderer.on('privacy-state-update', (event, data) => {
   data.ifaces.forEach(iface => {
     const el = document.createElement('div');
     el.className = 'iface-card';
+    const safeName = escapeHtml(iface.name);
+    const safeMac = escapeHtml(iface.mac);
     el.innerHTML = `
       <div>
-        <div style="font-size:11px; font-weight:700; color:var(--cyan);">${iface.name}</div>
-        <div style="font-size:8.5px; color:var(--text-dim); margin-top:2px;">MAC: ${iface.mac}</div>
+        <div style="font-size:11px; font-weight:700; color:var(--cyan);">${safeName}</div>
+        <div style="font-size:8.5px; color:var(--text-dim); margin-top:2px;">MAC: ${safeMac}</div>
       </div>
-      <button style="padding:2px 8px; font-size:8.5px;" onclick="spoofIface('${iface.name}')">SPOOF</button>
+      <button style="padding:2px 8px; font-size:8.5px;" data-action="spoof" data-iface="${safeName}">SPOOF</button>
     `;
     ifaceList.appendChild(el);
   });
@@ -94,3 +102,15 @@ ipcRenderer.on('ghost-action-result', (event, data) => {
 
 refreshState();
 setInterval(refreshState, 6000);
+
+// Delegated UI actions (replaces all inline onclick handlers).
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el) return;
+  const action = el.dataset.action;
+  if (action === 'cloak') toggleCloak();
+  else if (action === 'panic') panicScrub();
+  else if (action === 'circuit') rotateCircuit();
+  else if (action === 'audit') refreshState();
+  else if (action === 'spoof') spoofIface(el.dataset.iface);
+});

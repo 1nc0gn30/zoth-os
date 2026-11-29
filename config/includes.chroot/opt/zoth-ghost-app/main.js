@@ -4,8 +4,7 @@ const { exec, spawn } = require('child_process');
 const fs = require('fs');
 const https = require('https');
 
-app.commandLine.appendSwitch('no-sandbox');
-app.commandLine.appendSwitch('disable-gpu-sandbox');
+// Linux & VM GPU Safeguards (Chromium sandbox stays enabled; only shm/display compat flags)
 app.commandLine.appendSwitch('disable-dev-shm-usage');
 app.commandLine.appendSwitch('enable-transparent-visuals');
 
@@ -48,7 +47,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false
     }
   });
 
@@ -146,7 +147,7 @@ ipcMain.on('ghost-change-circuit', (event) => {
 });
 
 ipcMain.on('ghost-spoof-mac', (event, iface) => {
-  if (typeof iface !== 'string' || !/^[A-Za-z0-9_.:-]{1,15}$/.test(iface)) { console.warn('[zoth] rejected interface name'); return; }
+  if (typeof iface !== 'string' || !/^[A-Za-z0-9_.:-]{1,15}$/.test(iface) || iface.includes('..')) { console.warn('[zoth] rejected interface name'); return; }
   exec(`sudo macchanger -r ${iface} || sudo ip link set dev ${iface} address 02:$(hexdump -n5 -e'/1 ":%02x"' /dev/urandom)`, (err, stdout) => {
     event.reply('ghost-action-result', { action: 'spoof', iface, success: !err, log: stdout });
   });
