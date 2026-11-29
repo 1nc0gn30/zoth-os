@@ -76,11 +76,23 @@ log_fail() {
     echo -e "  ${CRIMSON}[✗ ERROR]${RESET}   $1"
 }
 
+json_escape() {
+    # Minimal JSON string escaper for --json output (filenames/versions can
+    # carry quotes, backslashes, and newlines).
+    local s="$1"
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\r'/\\r}
+    s=${s//$'\t'/\\t}
+    printf '%s' "$s"
+}
+
 record_action() {
     local domain="$1"
     local status="$2"
     local details="$3"
-    ACTIONS_TAKEN+=("{\"domain\":\"$domain\",\"status\":\"$status\",\"details\":\"$details\"}")
+    ACTIONS_TAKEN+=("{\"domain\":\"$(json_escape "$domain")\",\"status\":\"$(json_escape "$status")\",\"details\":\"$(json_escape "$details")\"}")
 }
 
 banner() {
@@ -100,7 +112,7 @@ usage() {
     echo "  --all         Execute comprehensive self-healing across all subsystems (default)"
     echo "  --quick       Fast non-blocking audit and lightweight critical repairs"
     echo "  --packages    Repair APT locks, broken dependencies, expired GPG keys, mirror fallbacks"
-    echo "  --display     Restore compositor (picom), window manager (xfwm4), panels, and xrender"
+    echo "  --display     Remove legacy XFCE/picom strays; revive kwin + plasmashell (KDE Plasma 6)"
     echo "  --network     Repair NetworkManager, flush DNS cache, fix resolv.conf, reset Tor/interfaces"
     echo "  --disk        Clean APT caches, vacuum systemd logs, purge /tmp, clean docker dangling"
     echo "  --desktop     Verify and restore ~/.config integrity from /etc/skel templates"
@@ -488,13 +500,27 @@ heal_audio() {
         log_pass "Audio server daemon responsive"
     else
         log_warn "Audio server unresponsive or hung; restarting audio daemons..."
-        if command -v systemctl >/dev/null 2>&1; then
-            systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
+        # The timer runs as root, but PipeWire lives in the CONSOLE USER's
+        # session — `systemctl --user` as root hits root's (empty) manager.
+        # Route the restart through the console user's own user manager.
+        local zproxy_ok=false
+        local zuid
+        zuid=$(id -u "$ZOTH_USER" 2>/dev/null || echo "")
+        if [[ -n "$zuid" && -d "/run/user/$zuid" ]]; then
+            if sudo -n -u "$ZOTH_USER" XDG_RUNTIME_DIR="/run/user/$zuid" \
+                systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null; then
+                zproxy_ok=true
+            fi
         fi
-        pkill -x pulseaudio 2>/dev/null || true
-        sleep 1
-        if command -v pulseaudio >/dev/null 2>&1; then
-            pulseaudio --start 2>/dev/null || true
+        if [[ "$zproxy_ok" == "false" ]]; then
+            if command -v systemctl >/dev/null 2>&1; then
+                systemctl --user restart pipewire pipewire-pulse wireplumber 2>/dev/null || true
+            fi
+            pkill -x pulseaudio 2>/dev/null || true
+            sleep 1
+            if command -v pulseaudio >/dev/null 2>&1; then
+                pulseaudio --start 2>/dev/null || true
+            fi
         fi
         mod_healed=$((mod_healed + 1))
         record_action "audio" "healed" "Restarted PipeWire / PulseAudio services"
