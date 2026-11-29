@@ -1,10 +1,8 @@
-const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const path = require('path');
-const { exec, spawn } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 
-app.commandLine.appendSwitch('no-sandbox');
-app.commandLine.appendSwitch('disable-gpu-sandbox');
 app.commandLine.appendSwitch('disable-dev-shm-usage');
 app.commandLine.appendSwitch('enable-transparent-visuals');
 
@@ -53,6 +51,16 @@ const AI_TOOLS_DATABASE = [
   { id: 'zoth-studio', name: 'Zoth Studio Pro', domain: 'Interfaces', desc: 'Sovereign 3D WebGL Alchemical Cockpit & Workspace', cmd: 'zoth-studio', pkg: 'zothos-core', type: 'system' },
 ];
 
+const TOOL_BY_ID = new Map(AI_TOOLS_DATABASE.map(t => [t.id, t]));
+// GUI tools detach headless; everything else opens in a titled terminal.
+const GUI_CMDS = new Set(['zoth-studio', 'zoth-mcp-gui', 'comfyui', 'open-webui']);
+
+// Display-only projection: install pipelines and launch commands never leave
+// the main process, so a compromised renderer cannot read or reuse them.
+function publicTool(t, installed, toolPath) {
+  return { id: t.id, name: t.name, domain: t.domain, desc: t.desc, installed, path: toolPath };
+}
+
 function createWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const workArea = primaryDisplay.workAreaSize || primaryDisplay.bounds;
@@ -79,7 +87,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false
     }
   });
 
@@ -108,14 +118,11 @@ ipcMain.on('get-ai-tools', (event) => {
   let checked = 0;
   const results = [];
 
+  // Fixed argv (`which <catalog-cmd>`); catalog data only, never renderer input.
   AI_TOOLS_DATABASE.forEach(t => {
-    exec(`which ${t.cmd} 2>/dev/null || which ${t.id} 2>/dev/null`, (err, stdout) => {
-      const isBin = !err && stdout.trim().length > 0;
-      results.push({
-        ...t,
-        installed: isBin,
-        path: isBin ? stdout.trim() : null
-      });
+    execFile('/usr/bin/which', [t.cmd], (err, stdout) => {
+      const toolPath = (!err && stdout || '').trim().split('\n')[0] || null;
+      results.push(publicTool(t, !!toolPath, toolPath));
       checked++;
       if (checked === total) {
         event.reply('ai-tools-list', results);
@@ -125,26 +132,46 @@ ipcMain.on('get-ai-tools', (event) => {
 });
 
 // ── Launch AI Tool IPC ────────────────────────────────────────────────
-ipcMain.on('launch-ai-tool', (event, cmd) => {
-  if (typeof cmd !== 'string' || !/^[A-Za-z0-9._+-]{1,64}$/.test(cmd)) return;
-  const guiApps = ['zoth-studio', 'zoth-mcp-gui', 'comfyui', 'open-webui'];
-  if (guiApps.includes(cmd)) {
-    exec(`nohup ${cmd} >/dev/null 2>&1 &`);
-  } else {
-    exec(`konsole --title '${cmd.toUpperCase()} AGENT' -e '${cmd}'`);
+// Pinned to catalog ids. The old handler accepted any `[A-Za-z0-9._+-]{1,64}`
+// binary name and shelled out to it — a compromised renderer could launch any
+// system binary (reboot, pkill, …). Now: unknown id → rejected, no spawn.
+ipcMain.on('launch-ai-tool', (event, id) => {
+  const tool = (typeof id === 'string') ? TOOL_BY_ID.get(id) : undefined;
+  if (!tool) {
+    event.reply('launch-complete', { toolId: String(id), success: false });
+    return;
+  }
+  try {
+    let child;
+    if (GUI_CMDS.has(tool.cmd)) {
+      child = spawn(tool.cmd, [], { detached: true, stdio: 'ignore' });
+    } else {
+      child = spawn('konsole', ['--title', `${tool.cmd.toUpperCase()} AGENT`, '-e', tool.cmd],
+        { detached: true, stdio: 'ignore' });
+    }
+    child.unref();
+    event.reply('launch-complete', { toolId: tool.id, success: true });
+  } catch (e) {
+    event.reply('launch-complete', { toolId: tool.id, success: false });
   }
 });
 
 // ── Install AI Tool IPC ───────────────────────────────────────────────
 ipcMain.on('install-ai-tool', (event, tool) => {
   // Use the main-process catalog entry, never an install command sent by the renderer.
-  const known = AI_TOOLS_DATABASE.find((t) => tool && t.id === tool.id);
+  const known = TOOL_BY_ID.get(tool && tool.id);
   if (!known || !known.pkg) { event.reply('install-complete', { toolId: tool && tool.id, success: false }); return; }
-  tool = known;
-  const cmd = `konsole --title 'INSTALLING ${tool.name.toUpperCase()}' -e 'bash -c "${tool.pkg.replace(/"/g, '\\"')}; echo \"\"; echo \"[✓] Installer finished. Press Enter to close...\"; read"'`;
-  exec(cmd, (err) => {
-    event.reply('install-complete', { toolId: tool.id, success: !err });
-  });
+  const inner = `${known.pkg}; echo ""; echo "[ Installer finished. Press Enter to close... ]"; read`;
+  try {
+    // No shell string: konsole argv + a single catalog-pinned bash -c script.
+    const child = spawn('konsole',
+      ['--title', `INSTALLING ${known.name.toUpperCase()}`, '-e', 'bash', '-c', inner],
+      { detached: true, stdio: 'ignore' });
+    child.unref();
+    event.reply('install-complete', { toolId: known.id, success: true });
+  } catch (e) {
+    event.reply('install-complete', { toolId: known.id, success: false });
+  }
 });
 
 // --- ZOTHOS navigation guard -------------------------------------------------

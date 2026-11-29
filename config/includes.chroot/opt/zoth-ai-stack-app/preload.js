@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const SEND = new Set(["get-ai-tools","install-ai-tool","launch-ai-tool"]);
 const INVOKE = new Set([]);
-const RECEIVE = new Set(["ai-tools-list","install-complete"]);
+const RECEIVE = new Set(["ai-tools-list", "install-complete", "launch-complete"]);
 const fakeEvent = Object.freeze({ sender: null });
 const wrap = (cb) => (_event, ...args) => cb(fakeEvent, ...args);
 
