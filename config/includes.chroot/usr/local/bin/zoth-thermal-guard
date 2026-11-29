@@ -26,7 +26,7 @@ def read_file(path, default=None):
     try:
         with open(path, "r") as f:
             return f.read().strip()
-    except:
+    except Exception:
         return default
 
 def write_file(path, val):
@@ -35,22 +35,26 @@ def write_file(path, val):
             f.write(str(val))
         return True
     except Exception as e:
+        print(f"Thermal guard: failed to write {path}={val}: {e}", file=sys.stderr)
         return False
 
 def get_temps():
-    package_temp = 50.0
-    pch_temp = 50.0
+    # Returns (package, pch) with None for any sensor that could not be
+    # read — never a fake-cool default. Blind cycles must HOLD the last
+    # clamp, not restore to full performance.
+    package_temp = None
+    pch_temp = None
 
     try:
-        out = subprocess.check_output(["sensors"], text=True)
+        out = subprocess.check_output(["sensors"], text=True, timeout=5)
         pkg_m = re.search(r"Package id 0:\s+\+([0-9\.]+)°C", out)
         if pkg_m:
             package_temp = float(pkg_m.group(1))
 
-        pch_m = re.search(r"pch_cannonlake[^\n]*\n[^\n]*\+([0-9\.]+)°C", out)
+        pch_m = re.search(r"pch_cannonlake[\s\S]{0,300}?\+([0-9\.]+)°C", out)
         if pch_m:
             pch_temp = float(pch_m.group(1))
-    except:
+    except Exception:
         pass
 
     return package_temp, pch_temp
@@ -70,9 +74,15 @@ def main():
     while True:
         try:
             pkg_temp, pch_temp = get_temps()
-            max_current = max(pkg_temp, pch_temp)
+            if pkg_temp is None and pch_temp is None:
+                # Sensors unreadable: hold the last clamp, never restore.
+                time.sleep(3)
+                continue
+            pkg_hot = pkg_temp is not None and pkg_temp > TEMP_CEILING_PACKAGE
+            pch_hot = pch_temp is not None and pch_temp > TEMP_CEILING_PCH
+            pkg_cool = pkg_temp is not None and pkg_temp < TEMP_TARGET_PACKAGE
 
-            if max_current > TEMP_CEILING_PACKAGE:
+            if pkg_hot or pch_hot:
                 # Temperature exceeding ceiling: reduce perf clamp
                 new_perf = max(40, current_perf - 10)
                 if new_perf != current_perf:
@@ -80,8 +90,9 @@ def main():
                     write_file(PSTATE_MAX_PERF, current_perf)
                     # Lower power limit to 20 Watts
                     write_file(RAPL_LIMIT_0, 20000000)
-                    print(f"🌡️ Temperature HIGH ({max_current}°C) -> Clamping CPU to {current_perf}%")
-            elif max_current < TEMP_TARGET_PACKAGE:
+                    hot = [t for t in (pkg_temp, pch_temp) if t is not None]
+                    print(f"🌡️ Temperature HIGH ({max(hot)}°C) -> Clamping CPU to {current_perf}%")
+            elif pkg_cool and not pch_hot:
                 # Running cool: smoothly restore up to max 75%
                 new_perf = min(75, current_perf + 5)
                 if new_perf != current_perf:
