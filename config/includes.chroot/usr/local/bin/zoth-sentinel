@@ -101,6 +101,11 @@ def save_user_config(cfg: Dict[str, Any]):
     os.makedirs(os.path.dirname(CONFIG_PATH_USER), exist_ok=True)
     with open(CONFIG_PATH_USER, "w") as f:
         json.dump(cfg, f, indent=2)
+    # Config may carry custom_api_key — never leave it group/world-readable.
+    try:
+        os.chmod(CONFIG_PATH_USER, 0o600)
+    except OSError:
+        pass
 
 
 def get_active_socket_path() -> str:
@@ -591,8 +596,8 @@ async def handle_ipc_client(reader, writer):
                 issues.append(f"Found {len(zombies)} zombie process(es)")
             if leaks:
                 issues.append(f"Found {len(leaks)} process(es) exceeding 1GB RSS")
-            if dh.get("x11_active") and not dh.get("picom_running"):
-                issues.append("Compositor (picom) offline")
+            if dh.get("x11_active") and not dh.get("kwin_running"):
+                issues.append("Compositor (kwin) offline")
 
             resp = {
                 "status": "ok",
@@ -756,7 +761,14 @@ def send_ipc_request(payload: Dict[str, Any]) -> Dict[str, Any]:
             if task.startswith("!"):
                 return {"status": "standalone", "command": task[1:], "result": execute_system_command(task[1:])}
             ai_out = call_llm(f"Generate the exact bash command to accomplish this task: {task}")
-            cmd = ai_out.split("```bash")[1].split("```")[0].strip() if "```bash" in ai_out else ai_out.strip()
+            if "```bash" in ai_out:
+                cmd = ai_out.split("```bash")[1].split("```")[0].strip()
+            elif "```sh" in ai_out:
+                cmd = ai_out.split("```sh")[1].split("```")[0].strip()
+            elif "```" in ai_out:
+                cmd = ai_out.split("```")[1].split("```")[0].strip()
+            else:
+                cmd = ai_out.strip()
             return {"status": "standalone", "ai_reasoning": ai_out, "command": cmd, "result": execute_system_command(cmd)}
         elif action == "set_model":
             cfg = load_config()
@@ -812,12 +824,13 @@ def cmd_status():
     print(f"  Primary MAC:     {CYAN}{telem.get('primary_mac', '00:00:00:00:00:00')}{RESET}")
     print(f"  Tor Stealth:     {EMERALD if telem.get('tor_active') else GRAY}{'ENABLED (Ghostmode)' if telem.get('tor_active') else 'DISABLED (Clear)'}{RESET}")
 
-    # Desktop Health
+    # Desktop Health (keys must match check_compositor_and_desktop_health:
+    # x11_active / kwin_running / plasmashell_running — audit #146)
     dh = telem.get("desktop_health", {})
-    comp_str = f"{EMERALD}Active (picom){RESET}" if dh.get("picom_running") else f"{GOLD}XRender / Off{RESET}"
-    wm_str = f"{EMERALD}xfwm4 ok{RESET}" if dh.get("xfwm4_running") else f"{CRIMSON}xfwm4 dead{RESET}"
-    panel_str = f"{EMERALD}panel ok{RESET}" if dh.get("xfce4_panel_running") else f"{CRIMSON}panel dead{RESET}"
-    print(f"  Desktop Display: {comp_str} | {wm_str} | {panel_str}")
+    comp_str = f"{EMERALD}KWin active{RESET}" if dh.get("kwin_running") else f"{GOLD}KWin off / headless{RESET}"
+    shell_str = f"{EMERALD}plasmashell ok{RESET}" if dh.get("plasmashell_running") else f"{GOLD}plasmashell idle{RESET}"
+    x11_str = f"{EMERALD}X11 on{RESET}" if dh.get("x11_active") else f"{GRAY}X11 idle{RESET}"
+    print(f"  Desktop Display: {comp_str} | {shell_str} | {x11_str}")
 
     # Resilience Probes
     z_color = EMERALD if len(zombies) == 0 else CRIMSON
