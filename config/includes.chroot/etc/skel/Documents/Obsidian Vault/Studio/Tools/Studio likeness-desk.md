@@ -4,14 +4,14 @@ tags: [studio, tool, verified, open-access, mcp]
 aliases: ["likeness-desk", "Likeness Desk", "Likeness Desk (AI Video Double)"]
 pillar: "Pillar IV: Real-Time Audio-Visual & Generative Synthesis"
 category: "Voice & Real-Time"
-version: "2.6.0"
+version: "2.7.0"
 runs: "on-demand-daemon"
 monetized: false
 price: "$0 (100% Free & Open-Access, MIT)"
 status: "active"
 verified: true
 tested_at: "2026-11-27"
-test_status: "PASS (v2.6.0 — 24 pytest + 10 Studio engine tests)"
+test_status: "PASS (v2.7.0 — 3 transcript export tests; v2.6.0 matrix: 24 pytest + 10 Studio engine tests)"
 local_port: 9395
 cli_binary: "likeness-desk"
 mcp_tools: ["likeness_status", "likeness_mouth_roi", "likeness_speak", "likeness_diagnostics"]
@@ -24,9 +24,9 @@ braille_shape: "orbit"
 braille_archetype: "Elliptical N-Body Particle Orbit"
 ---
 
-# Likeness Desk (AI Video Double) — `v2.6.0`
+# Likeness Desk (AI Video Double) — `v2.7.0`
 
-> [!CHECK] Whiteboard Remediation & Re-Audit Verified (`v2.6.0`)
+> [!CHECK] Whiteboard Remediation & Re-Audit Verified (`v2.7.0`)
 > **Engineered by Neal Frazier Tech (@1nc0gn30) • NullAI Platform**
 > Verified across standalone `:9395`, Zoth Studio v2 `/tools/likeness-desk`, ZothOS chroot `/opt/likeness-desk`, 4-way CLI/TUI parity, 3-way `.desktop` parity, and 4-tool JSON-RPC 2.0 stdio MCP server (`24 passed` in `pytest` + `10 passed` in `test-likeness-desk-engine.mjs`, `0` secrets, `0` biometric files in ZothOS ISO chroot, triple-viewport × dual-theme Light/Dark verified with `overflowPx: 0` and `consoleErrors: 0`).
 
@@ -36,7 +36,7 @@ braille_archetype: "Elliptical N-Body Particle Orbit"
 
 | Parameter | Specification |
 | :--- | :--- |
-| **Tool Identifier** | `likeness-desk` (`v2.6.0`) |
+| **Tool Identifier** | `likeness-desk` (`v2.7.0`) |
 | **Category** | `Voice & Real-Time` |
 | **Runtime Engine** | Node.js loopback coordinator (`127.0.0.1:9395`) + Chatterbox Turbo CPU voice worker (`:9396`) + Wav2Lip CUDA face worker (`:9397`) |
 | **Safe On-Demand Mode** | `LIKENESS_LAZY_GPU=1` (enforced by Studio `/api/studio/tool/wake` & Electron by default so browsing never warms CUDA) |
@@ -53,7 +53,7 @@ braille_archetype: "Elliptical N-Body Particle Orbit"
 ## Security, Privacy & Honest Optional Egress
 
 1. **Zero Personal Biometrics in Git or ISO Chroot**: Personal voice clips (`reference.wav`), portraits (`portrait.jpg`), motion takes (`idle.webm`/`motion.webm`), and `profile.json` stay strictly in gitignored `~/NullAITech/likeness-desk/data/` (overridable via `LIKENESS_DATA_DIR`). ZothOS chroot `/opt/likeness-desk/data/` ships empty (`.gitkeep` only) and is enforced by `zoth-os/tests/test_zoth_os_hygiene.py`.
-2. **Loopback Hardening (`server.js` `v2.6.0`)**:
+2. **Loopback Hardening (`server.js` `v2.7.0`)**:
    - Strict `Host` allowlist (`127.0.0.1`, `localhost`, `[::1]` with active port; `403` on DNS-rebinding hosts).
    - Exact-port `Origin` allowlist (`:9395` and Studio `:3000`; `403` on foreign or arbitrary loopback ports like `:9999`), emitting `Access-Control-Allow-Origin` + `Vary: Origin` on `OPTIONS`, `GET`, `HEAD`, and `POST`.
    - Emits `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and loopback `Content-Security-Policy` on every response.
@@ -86,7 +86,7 @@ likeness-desk mcp
 
 ---
 
-## Verification Matrix (`v2.6.0`)
+## Verification Matrix (`v2.7.0`)
 
 | Check | Command / Surface | Observed Result | Status |
 | :--- | :--- | :--- | :---: |

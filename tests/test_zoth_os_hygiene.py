@@ -235,9 +235,9 @@ def test_jwt_inspector_guard_chroot_opt_and_cli_parity():
         txt = p.read_text(encoding="utf-8")
         assert not re.search(r"/home/[a-zA-Z0-9._-]+", txt), f"Literal /home/ path in {p.name}"
     res_cli = subprocess.run(["python3", str(jwt_bin), "--version"], capture_output=True, text=True, check=False)
-    assert res_cli.returncode == 0 and "2.6.0" in res_cli.stdout, f"jwt-inspector-guard --version failed: {res_cli.stderr}"
+    assert res_cli.returncode == 0 and "2.7.0" in res_cli.stdout, f"jwt-inspector-guard --version failed: {res_cli.stderr}"
     res_tui = subprocess.run(["python3", str(jwt_tui), "--status"], capture_output=True, text=True, check=False)
-    assert res_tui.returncode == 0 and "2.6.0" in res_tui.stdout, f"jwt-inspector-guard-tui --status failed: {res_tui.stderr}"
+    assert res_tui.returncode == 0 and "2.7.0" in res_tui.stdout, f"jwt-inspector-guard-tui --status failed: {res_tui.stderr}"
 
     desktop = ROOT / "config" / "includes.chroot" / "usr" / "share" / "applications" / "jwt-inspector-guard.desktop"
     assert desktop.is_file(), f"Missing chroot desktop file: {desktop}"
@@ -367,9 +367,9 @@ def test_likeness_desk_chroot_privacy_opt_cli_desktop_and_vault_parity():
         txt = p.read_text(encoding="utf-8")
         assert not re.search(r"/home/[a-zA-Z0-9._-]+", txt), f"Literal /home/ path in {p.name}"
     res_ver = subprocess.run(["python3", str(cli_bin), "--version"], capture_output=True, text=True, check=False)
-    assert res_ver.returncode == 0 and "2.6.0" in res_ver.stdout
+    assert res_ver.returncode == 0 and "2.7.0" in res_ver.stdout
     res_tui = subprocess.run(["python3", str(tui_bin), "--status"], capture_output=True, text=True, check=False)
-    assert res_tui.returncode == 0 and "2.6.0" in res_tui.stdout
+    assert res_tui.returncode == 0 and "2.7.0" in res_tui.stdout
 
     # .desktop parity
     desktop = ROOT / "config" / "includes.chroot" / "usr" / "share" / "applications" / "likeness-desk.desktop"
@@ -383,7 +383,7 @@ def test_likeness_desk_chroot_privacy_opt_cli_desktop_and_vault_parity():
     vault_note = ROOT / "config" / "includes.chroot" / "etc" / "skel" / "Documents" / "Obsidian Vault" / "Studio" / "Tools" / "Studio likeness-desk.md"
     assert vault_note.is_file()
     vtxt = vault_note.read_text(encoding="utf-8")
-    assert "2.6.0" in vtxt and "likeness_status" in vtxt
+    assert "2.7.0" in vtxt and "likeness_status" in vtxt
     assert not re.search(r"/home/[a-zA-Z0-9._-]+", vtxt)
 
 

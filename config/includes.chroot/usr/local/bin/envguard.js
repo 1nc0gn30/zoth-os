@@ -1,0 +1,103 @@
+#!/usr/bin/env node
+/**
+ * EnvGuard Secrets Vault — Unified CLI & Desktop Workstation Launcher
+ */
+
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+
+const rootDir = path.resolve(__dirname, '..');
+const srcDir = path.join(rootDir, 'src');
+const args = process.argv.slice(2);
+const defaultPort = process.env.PORT || '8088';
+
+const isWeb = args[0] === 'web' || args.includes('--web');
+const isAppRequest =
+  !isWeb &&
+  (args.length === 0 ||
+    args.includes('--gui') ||
+    args.includes('--app') ||
+    args.includes('--desktop') ||
+    args[0] === 'app' ||
+    args[0] === 'desktop' ||
+    args[0] === 'gui');
+
+if (isWeb) {
+  console.log(`Launching EnvGuard Secrets Studio Web UI on http://127.0.0.1:${defaultPort} ...`);
+  const pyChild = spawn(
+    'python3',
+    ['-c', 'from envguard_secrets_vault.cli import main; import sys; sys.exit(main())', 'serve', '--host', '127.0.0.1', '--port', String(defaultPort)],
+    {
+      cwd: rootDir,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        PYTHONPATH: process.env.PYTHONPATH ? `${srcDir}:${process.env.PYTHONPATH}` : srcDir,
+        ZOTH_ZERO_EGRESS: 'true',
+      },
+    }
+  );
+  pyChild.on('error', (pyErr) => {
+    console.error('[EnvGuard] Failed to start web server:', pyErr);
+  });
+} else if (isAppRequest) {
+  console.log('Launching EnvGuard Secrets Studio Desktop Workstation...');
+
+  const candidateElectronPaths = [
+    path.join(rootDir, 'node_modules', '.bin', 'electron'),
+    '/usr/local/bin/electron',
+    '/usr/bin/electron',
+  ];
+
+  let electronCmd = 'electron';
+  for (const p of candidateElectronPaths) {
+    if (fs.existsSync(p)) {
+      electronCmd = p;
+      break;
+    }
+  }
+
+  const child = spawn(electronCmd, ['.'], {
+    cwd: rootDir,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      PYTHONPATH: process.env.PYTHONPATH ? `${srcDir}:${process.env.PYTHONPATH}` : srcDir,
+      ELECTRON_ENABLE_LOGGING: '1',
+      ZOTH_ZERO_EGRESS: 'true',
+    },
+  });
+
+  child.on('error', (err) => {
+    console.warn(`[EnvGuard] Electron notice: ${err.message}. Starting web UI on 127.0.0.1:${defaultPort}...`);
+    const pyChild = spawn(
+      'python3',
+      ['-c', 'from envguard_secrets_vault.cli import main; import sys; sys.exit(main())', 'serve', '--host', '127.0.0.1', '--port', String(defaultPort)],
+      {
+        cwd: rootDir,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          PYTHONPATH: process.env.PYTHONPATH ? `${srcDir}:${process.env.PYTHONPATH}` : srcDir,
+        },
+      }
+    );
+    pyChild.on('error', (pyErr) => {
+      console.error('[EnvGuard] Failed to start backend:', pyErr);
+    });
+  });
+} else {
+  const child = spawn('python3', ['-c', 'from envguard_secrets_vault.cli import main; import sys; sys.exit(main())', ...args], {
+    cwd: rootDir,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      PYTHONPATH: process.env.PYTHONPATH ? `${srcDir}:${process.env.PYTHONPATH}` : srcDir,
+    },
+  });
+
+  child.on('exit', (code) => {
+    process.exit(code || 0);
+  });
+}
