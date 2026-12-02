@@ -372,6 +372,7 @@
         <div class="panel-title">
           <span>3. KWin 8-Desktop Sovereign Workspace Matrix</span>
           <span class="badge badge-emerald" id="activeDeskBadge">Active: Desktop I</span>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-copy-view" title="Copy shareable desktop link" style="font-size:11px;padding:4px 10px">⧉ Copy View Link</button>
         </div>
         <div class="desktop-grid" id="desktopGrid">
           <div class="desk-card active" onclick="selectDesktop(1, 'I · Cockpit & Pantheon', ['zoth-civilization (:9393)', 'zoth-bot (:8146)', 'zoth-studio-v2 (:3000)'], 'Meta+F1', this)">
@@ -458,6 +459,38 @@
       html.setAttribute("data-theme", next);
     }
 
+    // ?desk=N deep link: click the matching static desk card once on load.
+    window.addEventListener('DOMContentLoaded', function () {
+      try {
+        if (!window.ZothOSShare) return;
+        var view = ZothOSShare.parseDeskView(location.search);
+        if (!view) return;
+        var cards = document.querySelectorAll('.desk-card');
+        var card = cards[view.desk - 1];
+        if (card) card.click();
+        history.replaceState(null, '', location.pathname); // one-shot consume
+      } catch (e) { /* prefill must never break the deck */ }
+    });
+
+    // Copy a shareable link for the currently active desktop.
+    window.addEventListener('DOMContentLoaded', function () {
+      var btn = document.getElementById('btn-copy-view');
+      if (!btn) return;
+      btn.addEventListener('click', function () {
+        var cards = document.querySelectorAll('.desk-card');
+        var desk = 1;
+        cards.forEach(function (c, i) { if (c.classList.contains('active')) desk = i + 1; });
+        var url = location.origin + location.pathname + ZothOSShare.buildDeskQuery(desk);
+        var done = function () {
+          btn.textContent = '✓ Link Copied';
+          setTimeout(function () { btn.textContent = '⧉ Copy View Link'; }, 1500);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(done, function () { prompt('Copy view link:', url); });
+        } else { prompt('Copy view link:', url); }
+      });
+    });
+
     function selectDesktop(id, name, apps, shortcut, el) {
       document.querySelectorAll('.desk-card').forEach(c => c.classList.remove('active'));
       if (el) el.classList.add('active');
@@ -542,6 +575,7 @@ XCURSOR_SIZE=24
   <script src="/zothos_a100_kernel_deck.js" defer></script>
   
 
+  <script src="/zothos_share.js" defer></script>
   <script src="/sovereign_tutorial.js"></script>
   <script>
     window.addEventListener("DOMContentLoaded", function() {
