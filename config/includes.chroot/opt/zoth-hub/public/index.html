@@ -162,6 +162,19 @@
         </div>
       </div>
 
+      <div class="sort-row">
+        <label class="sort-box" for="sortSelect">
+          <span class="sort-label">Sort</span>
+          <select id="sortSelect" aria-label="Sort tools">
+            <option value="catalog">Catalog order</option>
+            <option value="name-asc">Name A–Z</option>
+            <option value="name-desc">Name Z–A</option>
+            <option value="status">Status (running first)</option>
+            <option value="port">Port (numbered first)</option>
+          </select>
+        </label>
+      </div>
+
       <nav id="categoryTabs" class="category-tabs" aria-label="Tool Categories">
         <!-- Populated dynamically from /api/catalog -->
       </nav>

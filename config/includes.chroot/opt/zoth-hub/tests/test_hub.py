@@ -176,6 +176,25 @@ def test_js_syntax():
     assert res.returncode == 0, res.stderr
 
 
+def test_sort_control_present_and_delegated():
+    html = (ROOT / "public" / "index.html").read_text(encoding="utf-8")
+    js = (ROOT / "public" / "app.js").read_text(encoding="utf-8")
+    assert 'id="sortSelect"' in html
+    for mode in ("catalog", "name-asc", "name-desc", "status", "port"):
+        assert f'value="{mode}"' in html, f"missing sort option {mode}"
+    assert "onchange=" not in html.lower() and "onclick=" not in html.lower()
+    assert "onclick=" not in js.lower() and "onchange=" not in js.lower()
+    assert "getSortedItems" in js and "zoth-hub-sort" in js
+    assert '"change"' in js and "sortSelect" in js
+
+
+def test_sort_orders_grid_via_node():
+    res = subprocess.run(["node", str(ROOT / "tests" / "sort_probe.mjs")],
+                         capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "SORT-PROBE PASS" in res.stdout
+
+
 def test_readme_flags_exist_in_help():
     flags = set(re.findall(r"--([a-z][a-z-]+)", (ROOT / "README.md").read_text(encoding="utf-8")))
     assert flags >= {"no-browser", "port", "status", "list", "json"}

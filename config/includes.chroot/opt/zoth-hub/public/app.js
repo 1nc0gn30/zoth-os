@@ -4,8 +4,13 @@
     category: "all",
     status: "all",
     query: "",
+    sort: "catalog",
     activeItem: null,
   };
+
+  const SORT_KEY = "zoth-hub-sort";
+  const SORT_MODES = ["catalog", "name-asc", "name-desc", "status", "port"];
+  const STATUS_RANK = { running: 0, installed_cli: 1, browser_ready: 2, not_installed: 3 };
 
   const els = {
     statTotal: document.getElementById("statTotal"),
@@ -16,6 +21,7 @@
     categoryTabs: document.getElementById("categoryTabs"),
     searchInput: document.getElementById("searchInput"),
     clearSearch: document.getElementById("clearSearch"),
+    sortSelect: document.getElementById("sortSelect"),
     activeHeading: document.getElementById("activeHeading"),
     resultsCount: document.getElementById("resultsCount"),
     toolGrid: document.getElementById("toolGrid"),
@@ -155,10 +161,45 @@
     });
   }
 
+  function initSort() {
+    let saved = "catalog";
+    try {
+      saved = localStorage.getItem(SORT_KEY) || "catalog";
+    } catch (_) {}
+    if (!SORT_MODES.includes(saved)) saved = "catalog";
+    state.sort = saved;
+    if (els.sortSelect) els.sortSelect.value = saved;
+  }
+
+  function compareByName(a, b) {
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  }
+
+  function getSortedItems(items) {
+    const list = (items || []).slice();
+    if (state.sort === "name-asc") {
+      list.sort(compareByName);
+    } else if (state.sort === "name-desc") {
+      list.sort((a, b) => compareByName(b, a));
+    } else if (state.sort === "status") {
+      list.sort((a, b) => {
+        const rank = (STATUS_RANK[a.status] ?? 99) - (STATUS_RANK[b.status] ?? 99);
+        return rank !== 0 ? rank : compareByName(a, b);
+      });
+    } else if (state.sort === "port") {
+      list.sort((a, b) => {
+        const pa = typeof a.local_port === "number" ? a.local_port : Infinity;
+        const pb = typeof b.local_port === "number" ? b.local_port : Infinity;
+        return pa !== pb ? pa - pb : compareByName(a, b);
+      });
+    }
+    return list;
+  }
+
   function getFilteredItems() {
     if (!state.catalog) return [];
     const q = state.query.trim().toLowerCase();
-    return (state.catalog.items || []).filter((it) => {
+    const filtered = (state.catalog.items || []).filter((it) => {
       if (state.category !== "all" && it.category_id !== state.category) return false;
       if (state.status !== "all" && it.status !== state.status) return false;
       if (q) {
@@ -167,6 +208,7 @@
       }
       return true;
     });
+    return getSortedItems(filtered);
   }
 
   async function triggerLaunch(item, mode) {
@@ -392,12 +434,28 @@
       });
     });
 
+    if (els.sortSelect) {
+      els.sortSelect.addEventListener("change", () => {
+        const mode = els.sortSelect.value;
+        state.sort = SORT_MODES.includes(mode) ? mode : "catalog";
+        try {
+          localStorage.setItem(SORT_KEY, state.sort);
+        } catch (_) {}
+        renderGrid();
+      });
+    }
+
     els.resetFiltersBtn.addEventListener("click", () => {
       state.category = "all";
       state.status = "all";
       state.query = "";
+      state.sort = "catalog";
       els.searchInput.value = "";
       els.clearSearch.hidden = true;
+      try {
+        localStorage.setItem(SORT_KEY, "catalog");
+      } catch (_) {}
+      if (els.sortSelect) els.sortSelect.value = "catalog";
       document.querySelectorAll(".status-pills .pill").forEach((p) => {
         p.classList.toggle("active", p.getAttribute("data-status") === "all");
       });
@@ -432,6 +490,7 @@
   }
 
   initTheme();
+  initSort();
   wireEvents();
   fetchCatalog();
 })();
