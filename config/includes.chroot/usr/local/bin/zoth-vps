@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# zoth-vps — Sovereign 24/7 VPS Control CLI for ZothOS
+set -euo pipefail
+
+VPS_HOST="${ZOTH_VPS_HOST:-186.242.213.1}"
+VPS_USER="${ZOTH_VPS_USER:-zoth}"
+CMD="${1:-status}"
+
+usage() {
+  cat <<'EOF'
+zoth-vps — Control your 24/7 Sovereign VPS (186.242.213.1)
+
+Usage:
+  zoth-vps status         Show VPS RAM/Disk, systemd services, Docker stack & APIs
+  zoth-vps ssh            Open interactive shell as locked-down zoth user
+  zoth-vps tmux [name]    Attach or create persistent tmux session (default: work)
+  zoth-vps tunnel         Forward private VPS dashboards to localhost:
+                            Uptime Kuma  -> http://127.0.0.1:13001
+                            n8n          -> http://127.0.0.1:15678
+                            Hermes Chat  -> http://127.0.0.1:18788
+                            Memory Vault -> http://127.0.0.1:18161
+  zoth-vps stripe-sync    Trigger live Coastal Curb Stripe payment reconciliation
+  zoth-vps watchdog       Run live 6-endpoint production health watchdog
+  zoth-vps digest         Send CoastalCurb + HatchVB executive digest email now
+  zoth-vps tailscale      Print Tailscale status or login URL on VPS
+  zoth-vps --help         Show this help
+EOF
+}
+
+case "$CMD" in
+  -h|--help|help)
+    usage
+    ;;
+  status)
+    ssh "root@${VPS_HOST}" '
+      echo "=== SYSTEM ==="
+      uptime
+      free -h | sed -n "1,2p"
+      df -h / | sed -n "1,2p"
+      echo "=== SERVICES ==="
+      for s in coastalcurb-api hatchvb-api caddy zoth-hermes-gateway zoth-hermes-webchat zoth-memory-vault tailscaled docker; do
+        printf "  %-24s %s\n" "$s" "$(systemctl is-active "$s" 2>/dev/null || echo inactive)"
+      done
+      echo "=== DOCKER ==="
+      docker ps --format "  {{.Names}}\t{{.Status}}\t{{.Ports}}"
+      echo "=== TIMERS ==="
+      systemctl list-timers --all --no-pager | grep zoth- || true
+    '
+    ;;
+  ssh)
+    exec ssh "${VPS_USER}@${VPS_HOST}"
+    ;;
+  tmux)
+    SESSION="${2:-work}"
+    exec ssh -t "${VPS_USER}@${VPS_HOST}" "tmux new-session -A -s '${SESSION}'"
+    ;;
+  tunnel)
+    echo "Opening encrypted SSH tunnel to ${VPS_HOST} (Ctrl+C to close):"
+    echo "  Uptime Kuma  -> http://127.0.0.1:13001"
+    echo "  n8n          -> http://127.0.0.1:15678"
+    echo "  Hermes Chat  -> http://127.0.0.1:18788"
+    echo "  Memory Vault -> http://127.0.0.1:18161"
+    exec ssh -N \
+      -L 13001:127.0.0.1:3001 \
+      -L 15678:127.0.0.1:5678 \
+      -L 18788:127.0.0.1:8788 \
+      -L 18161:127.0.0.1:8161 \
+      "${VPS_USER}@${VPS_HOST}"
+    ;;
+  stripe-sync)
+    ssh "root@${VPS_HOST}" 'node /usr/local/sbin/zoth-ops-autopilot.mjs stripe-sync'
+    ;;
+  watchdog)
+    ssh "root@${VPS_HOST}" 'node /usr/local/sbin/zoth-ops-autopilot.mjs watchdog'
+    ;;
+  digest)
+    ssh "root@${VPS_HOST}" 'node /usr/local/sbin/zoth-ops-autopilot.mjs daily-digest'
+    ;;
+  tailscale)
+    ssh "root@${VPS_HOST}" 'tailscale status 2>&1 || true'
+    ;;
+  *)
+    echo "Unknown command: $CMD" >&2
+    usage >&2
+    exit 1
+    ;;
+esac
