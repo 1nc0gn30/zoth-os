@@ -22,6 +22,9 @@ Usage:
   zoth-vps stripe-sync    Trigger live Coastal Curb Stripe payment reconciliation
   zoth-vps watchdog       Run live 6-endpoint production health watchdog
   zoth-vps digest         Send CoastalCurb + HatchVB executive digest email now
+  zoth-vps agents         Show live 24/7 autonomous VPS agent runs, PRs & README queue
+  zoth-vps run-agent <t>  Trigger agent now: readme | studio-qa | os-foundry | vr-builder | growth-ops
+  zoth-vps build-iso      Start fresh ZothOS v3.4.0 ISO build on VPS inside tmux
   zoth-vps tailscale      Print Tailscale status or login URL on VPS
   zoth-vps --help         Show this help
 EOF
@@ -75,6 +78,17 @@ case "$CMD" in
     ;;
   digest)
     ssh "root@${VPS_HOST}" 'node /usr/local/sbin/zoth-ops-autopilot.mjs daily-digest'
+    ;;
+  agents)
+    ssh "${VPS_USER}@${VPS_HOST}" 'node /home/zoth/agents/runner.mjs status'
+    ;;
+  run-agent)
+    TRACK="${2:-status}"
+    exec ssh "${VPS_USER}@${VPS_HOST}" "node /home/zoth/agents/runner.mjs '${TRACK}'"
+    ;;
+  build-iso)
+    echo "Launching fresh ZothOS v3.4.0 ISO build inside persistent tmux session 'iso-build' on VPS..."
+    exec ssh -t "root@${VPS_HOST}" "tmux new-session -A -s iso-build 'cd /home/zoth/workspace/zoth-os && git pull && bash build/build-iso.sh; echo BUILD_DONE; exec bash'"
     ;;
   tailscale)
     ssh "root@${VPS_HOST}" 'tailscale status 2>&1 || true'
