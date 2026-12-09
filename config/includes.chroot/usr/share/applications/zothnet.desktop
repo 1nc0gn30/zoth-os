@@ -9,7 +9,7 @@ Icon=zothnet
 Terminal=false
 Categories=X-Zoth-Security;Network;Security;System;
 StartupNotify=true
-Actions=TUI;WebApp;
+Actions=TUI;WebApp;TorMode;
 
 [Desktop Action TUI]
 Name=Launch ZothNet Braille TUI
@@ -18,3 +18,7 @@ Exec=/usr/local/bin/zoth-konsole --title "ZothNet TUI" -- /usr/local/bin/zothnet
 [Desktop Action WebApp]
 Name=Open Local Web Workstation (:9900)
 Exec=xdg-open http://127.0.0.1:9900
+
+[Desktop Action TorMode]
+Name=Launch ZothNet Tor-Grade Privacy Mode (3/5-Hop + Chaff)
+Exec=/usr/local/bin/zoth-konsole --title "ZothNet Tor Mode" -- /usr/local/bin/zothnet-tor-mode start --hops 5

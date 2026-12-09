@@ -2,7 +2,17 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK_DIR="$PROJECT_DIR/build/live_workspace"
+# Dual-boot / sandbox ISO output override: keeps multi-GB workspace & ISO off primary NVMe /
+if [[ -n "${ZOTH_ISO_OUT:-}" ]]; then
+    ISO_OUT_DIR="$ZOTH_ISO_OUT"
+elif [[ -d "/mnt/zoth-dev/iso-builds" ]] && mountpoint -q "/mnt/zoth-dev" 2>/dev/null; then
+    ISO_OUT_DIR="/mnt/zoth-dev/iso-builds"
+else
+    ISO_OUT_DIR="$PROJECT_DIR/build"
+fi
+mkdir -p "$ISO_OUT_DIR"
+WORK_DIR="${ZOTH_ISO_WORK_DIR:-$ISO_OUT_DIR/live_workspace}"
+BINARY_LOG="${ZOTH_ISO_LOG:-$ISO_OUT_DIR/lb-binary.log}"
 ZOTHOS_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION")"   # e.g. 3.2.0
 ISO_VER="${ZOTHOS_VERSION%.*}"                                   # e.g. 3.2
 ISO_NAME="zothos-${ISO_VER}-amd64.iso"
@@ -134,7 +144,7 @@ sudo cp -f "$PROJECT_DIR/config/binary" config/binary
 sudo mkdir -p config/includes.binary config/bootloaders config/hooks/binary
 sudo rsync -aHAX --delete "$PROJECT_DIR/config/includes.binary/" config/includes.binary/
 sudo rsync -aHAX --delete "$PROJECT_DIR/config/bootloaders/" config/bootloaders/
-sudo rsync -aHAX ../../config/hooks/ config/hooks/ 2>/dev/null || true
+sudo rsync -aHAX "$PROJECT_DIR/config/hooks/" config/hooks/ 2>/dev/null || true
 
 if [ ! -f binary/live/filesystem.squashfs ]; then
     sudo rm -rf .build/binary_* binary
@@ -149,24 +159,24 @@ export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
 unset LIVE_BUILD
 export MKSQUASHFS_OPTIONS="-processors $SQUASHFS_PROCS -mem 3G -no-exports"
-yes | sudo -E nice -n 10 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a MKSQUASHFS_OPTIONS="$MKSQUASHFS_OPTIONS" lb binary 2>&1 | tee /tmp/lb-binary.log
+yes | sudo -E nice -n 10 env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a MKSQUASHFS_OPTIONS="$MKSQUASHFS_OPTIONS" lb binary 2>&1 | tee "$BINARY_LOG"
 test -f live-image-amd64.hybrid.iso
 
-cp -f live-image-amd64.hybrid.iso "$PROJECT_DIR/build/${ISO_NAME}"
-chmod 644 "$PROJECT_DIR"/build/zothos-*.iso || true
-chown "$SUDO_USER:$SUDO_USER" "$PROJECT_DIR"/build/zothos-*.iso 2>/dev/null || true
-cd "$PROJECT_DIR/build"
-sha256sum ${ISO_NAME} > ${ISO_NAME}.sha256
+cp -f live-image-amd64.hybrid.iso "$ISO_OUT_DIR/${ISO_NAME}"
+chmod 644 "$ISO_OUT_DIR/${ISO_NAME}" || true
+chown "$SUDO_USER:$SUDO_USER" "$ISO_OUT_DIR/${ISO_NAME}" 2>/dev/null || true
+cd "$ISO_OUT_DIR"
+sha256sum "${ISO_NAME}" > "${ISO_NAME}.sha256"
 
 echo "✦ Verifying ISO filesystem..."
 M1=$(mktemp -d)
 trap 'sudo umount "$M1" 2>/dev/null || true; rm -rf "$M1"' EXIT
-sudo mount -o loop,ro "$PROJECT_DIR/build/${ISO_NAME}" "$M1"
+sudo mount -o loop,ro "$ISO_OUT_DIR/${ISO_NAME}" "$M1"
 test -f "$M1/live/filesystem.squashfs"
 sudo unsquashfs -s "$M1/live/filesystem.squashfs"
 sudo umount "$M1"
 trap - EXIT
 rm -rf "$M1"
 
-ls -lh "$PROJECT_DIR/build/${ISO_NAME}"
+ls -lh "$ISO_OUT_DIR/${ISO_NAME}"
 echo "DONE_KDE_PLASMA_ISO"

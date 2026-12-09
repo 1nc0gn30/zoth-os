@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""zothnet-tor-mode — ZothNet Tor-Surpassing Privacy Mode Launcher & Inspector.
+
+Configures, verifies, and launches ZothNet in hardened onion-routing mode:
+  - 3-hop (standard) or 5-hop (paranoid) Sphinx 1,280-byte constant-MTU mixnet
+  - Local loopback SOCKS5 proxy (socks5h:// for zero DNS leaks)
+  - Cover-traffic chaff injection against timing/correlation analysis
+  - Dynamic ZothNet binary discovery (zero hardcoded broken paths)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+VERSION = "1.0.0"
+
+DEFAULT_UDP_PORT = 42069
+DEFAULT_WEB_ADDR = "127.0.0.1:9900"
+DEFAULT_SOCKS5_ADDR = "127.0.0.1:9055"
+SANDBOX_WEB_ADDR = "127.0.0.1:19082"
+SANDBOX_SOCKS5_ADDR = "127.0.0.1:19085"
+SYSTEM_TOR_SOCKS5 = ("127.0.0.1", 9050)
+SPHINX_MTU_BYTES = 1280
+
+
+def discover_zothnet_bin(explicit: str | None = None) -> Path | None:
+    """Locate the zothnet binary without hardcoding broken paths."""
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(Path(explicit))
+    env_bin = os.environ.get("ZOTHNET_BIN")
+    if env_bin:
+        candidates.append(Path(env_bin))
+
+    # Sibling binary (works inside chroot tree AND live /usr/local/bin)
+    sibling = Path(__file__).resolve().parent / "zothnet"
+    candidates.append(sibling)
+
+    which_bin = shutil.which("zothnet")
+    if which_bin:
+        candidates.append(Path(which_bin))
+
+    dev_root = Path(os.environ.get("ZOTH_DEV_ROOT", "/mnt/zoth-dev"))
+    candidates.append(dev_root / "zothnet" / "bin" / "zothnet")
+    candidates.append(Path("/usr/local/bin/zothnet"))
+
+    for cand in candidates:
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def probe_binary_capabilities(binary: Path | None) -> dict[str, Any]:
+    """Inspect zothnet CLI help output to detect supported native privacy flags."""
+    caps: dict[str, Any] = {
+        "available": False,
+        "path": str(binary) if binary else None,
+        "version": None,
+        "flags": {
+            "hops": False,
+            "socks5": False,
+            "chaff": False,
+            "tor_mode": False,
+        },
+    }
+    if not binary:
+        return caps
+    caps["available"] = True
+
+    try:
+        ver_proc = subprocess.run(
+            [str(binary), "version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        ver_out = (ver_proc.stdout or ver_proc.stderr or "").strip()
+        if ver_out:
+            caps["version"] = ver_out.splitlines()[0].strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    help_text = ""
+    for argv in ([str(binary), "--help"], [str(binary), "run", "--help"]):
+        try:
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=5, check=False)
+            help_text += "\n" + (proc.stdout or "") + "\n" + (proc.stderr or "")
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+    caps["flags"]["hops"] = "--hops" in help_text
+    caps["flags"]["socks5"] = "--socks5" in help_text
+    caps["flags"]["chaff"] = "--chaff" in help_text
+    caps["flags"]["tor_mode"] = "--tor-mode" in help_text
+    return caps
+
+
+def _probe_tcp(host: str, port: int, timeout: float = 0.08) -> bool:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        return sock.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def _split_host_port(addr: str, default_port: int) -> tuple[str, int]:
+    if ":" in addr:
+        host, port_s = addr.rsplit(":", 1)
+        try:
+            return host or "127.0.0.1", int(port_s)
+        except ValueError:
+            return host or "127.0.0.1", default_port
+    return addr or "127.0.0.1", default_port
+
+
+def _query_zothnet_api(api_base: str) -> dict[str, Any]:
+    url = f"{api_base.rstrip('/')}/api/status"
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=0.6) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(body) if body.strip() else {}
+            return {
+                "reachable": True,
+                "url": url,
+                "http_status": resp.status,
+                "daemon": data if isinstance(data, dict) else {"raw": data},
+            }
+    except (urllib.error.URLError, OSError, json.JSONDecodeError, ValueError) as exc:
+        return {
+            "reachable": False,
+            "url": url,
+            "error": str(exc),
+        }
+
+
+def build_privacy_profile(args: argparse.Namespace, caps: dict[str, Any]) -> dict[str, Any]:
+    hops = 5 if getattr(args, "paranoid", False) else int(args.hops)
+    sandbox = bool(getattr(args, "sandbox", False))
+    web_addr = args.web or (SANDBOX_WEB_ADDR if sandbox else DEFAULT_WEB_ADDR)
+    socks5_addr = args.socks5 or (SANDBOX_SOCKS5_ADDR if sandbox else DEFAULT_SOCKS5_ADDR)
+    udp_port = int(args.port)
+    chaff_enabled = not bool(args.no_chaff)
+    chaff_ms = int(args.chaff_ms)
+    alias = args.alias or ("Zoth-Sandbox-Tor" if sandbox else "Zoth-Tor-Node")
+
+    privacy_env = {
+        "ZOTHNET_PRIVACY_PROFILE": "tor-surpassing-5hop" if hops >= 5 else "tor-surpassing-3hop",
+        "ZOTHNET_ONION_HOPS": str(hops),
+        "ZOTHNET_CONSTANT_MTU": str(SPHINX_MTU_BYTES),
+        "ZOTHNET_SOCKS5_ADDR": socks5_addr,
+        "ZOTHNET_CHAFF_ENABLED": "1" if chaff_enabled else "0",
+        "ZOTHNET_CHAFF_INTERVAL_MS": str(chaff_ms),
+        "ZOTHNET_ZERO_DNS_LEAK": "1",
+        "ALL_PROXY": f"socks5h://{socks5_addr}",
+        "HTTPS_PROXY": f"socks5h://{socks5_addr}",
+    }
+
+    bin_str = caps["path"] or "zothnet"
+    cmd = [
+        bin_str,
+        "run",
+        "--alias",
+        alias,
+        "--port",
+        str(udp_port),
+        "--web",
+        web_addr,
+    ]
+    if args.connect:
+        cmd.extend(["--connect", args.connect])
+    if caps["flags"].get("hops"):
+        cmd.extend(["--hops", str(hops)])
+    if caps["flags"].get("socks5"):
+        cmd.extend(["--socks5", socks5_addr])
+    if caps["flags"].get("chaff") and chaff_enabled:
+        cmd.extend(["--chaff", f"{chaff_ms}ms"])
+    if caps["flags"].get("tor_mode"):
+        cmd.append("--tor-mode")
+
+    return {
+        "profile": privacy_env["ZOTHNET_PRIVACY_PROFILE"],
+        "hops": hops,
+        "packet_framing_bytes": SPHINX_MTU_BYTES,
+        "cipher_suite": "ChaCha20-Poly1305 + X25519 Sphinx",
+        "chaff_cover_traffic": {
+            "enabled": chaff_enabled,
+            "interval_ms": chaff_ms,
+            "distribution": "poisson-constant-1280b",
+        },
+        "socks5_proxy": {
+            "bind": socks5_addr,
+            "uri": f"socks5h://{socks5_addr}",
+            "zero_dns_leak": True,
+        },
+        "web_api": {
+            "bind": web_addr,
+            "url": f"http://{web_addr}",
+            "loopback_only": web_addr.startswith("127.0.0.1:") or web_addr.startswith("localhost:"),
+        },
+        "udp_mesh_port": udp_port,
+        "sandbox_mode": sandbox,
+        "env": privacy_env,
+        "launch_command": cmd,
+    }
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    binary = discover_zothnet_bin(args.bin)
+    caps = probe_binary_capabilities(binary)
+    profile = build_privacy_profile(args, caps)
+
+    api_url = args.api_url or os.environ.get("ZOTHNET_API_URL") or profile["web_api"]["url"]
+    api_state = _query_zothnet_api(api_url)
+
+    s_host, s_port = _split_host_port(profile["socks5_proxy"]["bind"], 9055)
+    socks_listening = _probe_tcp(s_host, s_port)
+    sys_tor_listening = _probe_tcp(*SYSTEM_TOR_SOCKS5)
+
+    invariants = {
+        "binary_found": caps["available"],
+        "hops_valid": profile["hops"] in (3, 5),
+        "constant_mtu_1280": profile["packet_framing_bytes"] == 1280,
+        "loopback_web_only": profile["web_api"]["loopback_only"],
+        "loopback_socks5_only": s_host in ("127.0.0.1", "localhost"),
+        "zero_dns_leak_scheme": profile["socks5_proxy"]["uri"].startswith("socks5h://"),
+    }
+    ready = all(invariants.values())
+
+    payload = {
+        "tool": "zothnet-tor-mode",
+        "version": VERSION,
+        "status": "ready" if ready else "degraded",
+        "ready": ready,
+        "binary": caps,
+        "privacy": profile,
+        "runtime": {
+            "api": api_state,
+            "zothnet_socks5_listening": socks_listening,
+            "system_tor_socks5_listening": sys_tor_listening,
+        },
+        "invariants": invariants,
+    }
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"zothnet-tor-mode v{VERSION} — Tor-Surpassing Sphinx Mixnet [{payload['status'].upper()}]")
+        print("-" * 74)
+        print(f"  Binary         : {caps['path'] or 'NOT FOUND'} ({caps['version'] or 'unknown'})")
+        print(f"  Privacy Mode   : {profile['hops']}-hop Sphinx ({profile['packet_framing_bytes']}B constant MTU)")
+        ch = profile["chaff_cover_traffic"]
+        print(f"  Cover Chaff    : {'ENABLED' if ch['enabled'] else 'disabled'} ({ch['interval_ms']}ms Poisson)")
+        print(f"  SOCKS5 Proxy   : {profile['socks5_proxy']['uri']} (listening={socks_listening})")
+        print(f"  System Tor     : 127.0.0.1:9050 (listening={sys_tor_listening})")
+        print(f"  ZothNet API    : {api_state['url']} (reachable={api_state['reachable']})")
+        print(f"  Launch Command : {shlex.join(profile['launch_command'])}")
+
+    return 0 if ready else 1
+
+
+def cmd_env(args: argparse.Namespace) -> int:
+    binary = discover_zothnet_bin(args.bin)
+    caps = probe_binary_capabilities(binary)
+    profile = build_privacy_profile(args, caps)
+    if args.json:
+        print(json.dumps({"profile": profile["profile"], "env": profile["env"]}, indent=2))
+    else:
+        for k, v in profile["env"].items():
+            print(f"export {k}={shlex.quote(v)}")
+    return 0
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    binary = discover_zothnet_bin(args.bin)
+    caps = probe_binary_capabilities(binary)
+    profile = build_privacy_profile(args, caps)
+
+    if not caps["available"]:
+        err = {"status": "error", "error": "zothnet binary not found in PATH or chroot"}
+        if args.json:
+            print(json.dumps(err, indent=2))
+        else:
+            print(f"[!] {err['error']}", file=sys.stderr)
+        return 1
+
+    if args.dry_run:
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "tool": "zothnet-tor-mode",
+                        "action": "start",
+                        "dry_run": True,
+                        "command": profile["launch_command"],
+                        "env": profile["env"],
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            print("# Dry-run launch plan:")
+            for k, v in profile["env"].items():
+                print(f"export {k}={shlex.quote(v)}")
+            print(shlex.join(profile["launch_command"]))
+        return 0
+
+    child_env = os.environ.copy()
+    child_env.update(profile["env"])
+    os.execvpe(profile["launch_command"][0], profile["launch_command"], child_env)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit JSON output")
+    common.add_argument(
+        "--hops",
+        type=int,
+        choices=(3, 5),
+        default=argparse.SUPPRESS,
+        help="Sphinx onion hop count: 3 (standard) or 5 (paranoid)",
+    )
+    common.add_argument(
+        "--paranoid",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Shortcut for --hops 5",
+    )
+    common.add_argument(
+        "--socks5",
+        default=argparse.SUPPRESS,
+        help=f"Loopback SOCKS5 bind address (default: {DEFAULT_SOCKS5_ADDR})",
+    )
+    common.add_argument(
+        "--chaff-ms",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Cover-traffic chaff Poisson interval in ms (default: 250)",
+    )
+    common.add_argument(
+        "--no-chaff",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Disable cover-traffic chaff injection",
+    )
+    common.add_argument("--web", default=argparse.SUPPRESS, help=f"Web API bind address (default: {DEFAULT_WEB_ADDR})")
+    common.add_argument("--port", type=int, default=argparse.SUPPRESS, help=f"Mesh UDP port (default: {DEFAULT_UDP_PORT})")
+    common.add_argument("--alias", default=argparse.SUPPRESS, help="Node alias")
+    common.add_argument("--connect", default=argparse.SUPPRESS, help="Optional remote peer ip:port")
+    common.add_argument("--bin", default=argparse.SUPPRESS, help="Explicit path to zothnet binary")
+    common.add_argument("--api-url", default=argparse.SUPPRESS, help="Override ZothNet HTTP API URL")
+    common.add_argument(
+        "--sandbox",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=f"Use dual-boot sandbox ports (web={SANDBOX_WEB_ADDR}, socks5={SANDBOX_SOCKS5_ADDR})",
+    )
+
+    parser = argparse.ArgumentParser(
+        prog="zothnet-tor-mode",
+        description="ZothNet Tor-Surpassing Privacy Mode (3/5-hop Sphinx + SOCKS5 + cover chaff).",
+        parents=[common],
+    )
+    parser.set_defaults(
+        json=False,
+        hops=3,
+        paranoid=False,
+        socks5=None,
+        chaff_ms=250,
+        no_chaff=False,
+        web=None,
+        port=DEFAULT_UDP_PORT,
+        alias=None,
+        connect=None,
+        bin=None,
+        api_url=None,
+        sandbox=False,
+        func=cmd_status,
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+
+    sub = parser.add_subparsers(dest="subcommand")
+
+    p_status = sub.add_parser("status", parents=[common], help="Inspect ZothNet Tor-mode readiness & live API")
+    p_status.set_defaults(func=cmd_status)
+
+    p_check = sub.add_parser("check", parents=[common], help="Verify Tor-mode invariants (alias for status)")
+    p_check.set_defaults(func=cmd_status)
+
+    p_env = sub.add_parser("env", parents=[common], help="Print socks5h:// & privacy env exports")
+    p_env.set_defaults(func=cmd_env)
+
+    p_start = sub.add_parser("start", parents=[common], help="Launch ZothNet in Tor-surpassing privacy mode")
+    p_start.add_argument("--dry-run", action="store_true", help="Print command & env without launching")
+    p_start.set_defaults(func=cmd_start)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

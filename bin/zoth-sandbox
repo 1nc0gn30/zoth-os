@@ -1,0 +1,842 @@
+#!/usr/bin/env python3
+"""zoth-sandbox — Sovereign Dual-Boot Sandbox Environment CLI for ZothOS.
+
+Keeps all caches, temporary files, ISO builds, and sandboxed repo experiments
+strictly isolated on the dedicated SATA dev volume (/mnt/zoth-dev, ZOTH_DEV on
+/dev/sda3) so ZERO bytes are written to the primary NVMe root drive (/).
+
+Subcommands:
+  status        Verify physical mount isolation, disk space, repos & ports
+  env           Emit POSIX shell exports pinning caches/tmp/ISO builds to sandbox
+  exec          Run a command inside the isolated sandbox environment
+  audit-chroot  Audit all chroot /usr/local/bin scripts (+x, shebang, syntax)
+  diff-primary  Read-only comparison of sandbox vs primary repo HEADs
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import py_compile
+import shlex
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+VERSION = "1.0.0"
+
+DEFAULT_DEV_ROOT = "/mnt/zoth-dev"
+DEFAULT_PRIMARY_ROOT = "/home/zoth/NullAITech"
+
+SANDBOX_REPOS = [
+    "zothnet",
+    "zothos-lite",
+    "zoth-os",
+    "zoth-studio-v2",
+    "zoth-civilization",
+]
+
+SANDBOX_PORTS: dict[int, str] = {
+    19081: "zoth-studio-v2 (sandbox web)",
+    19082: "zothnet (sandbox web/API)",
+    19083: "zothos-lite (sandbox web)",
+    19084: "zoth-civilization (sandbox web)",
+    19085: "zothnet-tor-mode (sandbox SOCKS5)",
+    19086: "sandbox-reserved-1",
+    19087: "sandbox-reserved-2",
+    19088: "sandbox-reserved-3",
+    19089: "sandbox-reserved-4",
+}
+
+
+def get_dev_root(override: str | None = None) -> Path:
+    return Path(override or os.environ.get("ZOTH_DEV_ROOT") or DEFAULT_DEV_ROOT)
+
+
+def build_sandbox_env(dev_root: Path) -> dict[str, str]:
+    sandbox_root = dev_root / ".sandbox"
+    cache_root = sandbox_root / "cache"
+    tmp_root = sandbox_root / "tmp"
+    iso_out = dev_root / "iso-builds"
+    return {
+        "ZOTH_DEV_ROOT": str(dev_root),
+        "ZOTH_SANDBOX_ROOT": str(sandbox_root),
+        "ZOTH_ISO_OUT": str(iso_out),
+        "GOCACHE": str(cache_root / "go-build"),
+        "GOMODCACHE": str(cache_root / "go-mod"),
+        "NPM_CONFIG_CACHE": str(cache_root / "npm"),
+        "PIP_CACHE_DIR": str(cache_root / "pip"),
+        "VITE_CACHE_DIR": str(cache_root / "vite"),
+        "PYTEST_CACHE_DIR": str(tmp_root / "pytest_cache"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "TMPDIR": str(tmp_root),
+        "XDG_CACHE_HOME": str(cache_root),
+    }
+
+
+def ensure_sandbox_dirs(env_map: dict[str, str], dev_root: Path) -> list[str]:
+    """Create sandbox cache/tmp/iso directories strictly inside dev_root."""
+    created: list[str] = []
+    if not dev_root.exists() or not os.access(dev_root, os.W_OK):
+        return created
+    dir_keys = [
+        "ZOTH_SANDBOX_ROOT",
+        "ZOTH_ISO_OUT",
+        "GOCACHE",
+        "GOMODCACHE",
+        "NPM_CONFIG_CACHE",
+        "PIP_CACHE_DIR",
+        "VITE_CACHE_DIR",
+        "PYTEST_CACHE_DIR",
+        "TMPDIR",
+        "XDG_CACHE_HOME",
+    ]
+    resolved_root = dev_root.resolve()
+    extra_dirs = [Path(env_map["ZOTH_SANDBOX_ROOT"]) / "shots"]
+    targets = [Path(env_map[k]) for k in dir_keys] + extra_dirs
+    for target in targets:
+        try:
+            # Strict containment guard: never mkdir outside dev_root
+            target.resolve().relative_to(resolved_root)
+            if not target.exists():
+                target.mkdir(parents=True, exist_ok=True)
+                created.append(str(target))
+        except (OSError, ValueError):
+            continue
+    return created
+
+
+def _run_cmd(cmd: list[str], cwd: Path | None = None, timeout: int = 10) -> tuple[int, str, str]:
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 127, "", str(exc)
+
+
+def _flatten_lsblk(nodes: list[dict[str, Any]], parent: str | None = None) -> list[dict[str, Any]]:
+    flat: list[dict[str, Any]] = []
+    for node in nodes:
+        entry = dict(node)
+        if not entry.get("pkname") and parent:
+            entry["pkname"] = parent
+        children = entry.pop("children", None) or []
+        flat.append(entry)
+        flat.extend(_flatten_lsblk(children, parent=entry.get("kname") or entry.get("name")))
+    return flat
+
+
+def _inspect_lsblk() -> dict[str, dict[str, Any]]:
+    """Map mountpoint -> block device metadata from lsblk -J."""
+    rc, out, _ = _run_cmd(
+        ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PKNAME,FSTYPE,LABEL,UUID,MOUNTPOINT,MOUNTPOINTS,SIZE"]
+    )
+    if rc != 0 or not out.strip():
+        return {}
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return {}
+
+    by_mount: dict[str, dict[str, Any]] = {}
+    for dev in _flatten_lsblk(data.get("blockdevices", [])):
+        mounts: list[str] = []
+        if dev.get("mountpoint"):
+            mounts.append(str(dev["mountpoint"]))
+        for mp in dev.get("mountpoints") or []:
+            if mp and str(mp) not in mounts:
+                mounts.append(str(mp))
+        for mp in mounts:
+            kname = dev.get("kname") or dev.get("name") or ""
+            by_mount[mp] = {
+                "device": f"/dev/{kname}" if kname and not kname.startswith("/dev/") else kname,
+                "kname": kname,
+                "parent_disk": dev.get("pkname") or kname,
+                "fstype": dev.get("fstype") or "",
+                "label": dev.get("label") or "",
+                "uuid": dev.get("uuid") or "",
+                "size_bytes": int(dev.get("size") or 0),
+            }
+    return by_mount
+
+
+def _df_source_for(path: Path) -> str:
+    rc, out, _ = _run_cmd(["df", "-P", "--output=source", str(path)])
+    if rc == 0:
+        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        if len(lines) >= 2:
+            return lines[1]
+    return ""
+
+
+def _statvfs_info(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {"exists": False}
+    st = os.statvfs(str(path))
+    total = st.f_blocks * st.f_frsize
+    avail = st.f_bavail * st.f_frsize
+    free = st.f_bfree * st.f_frsize
+    used = max(0, total - free)
+    # Match df's used percentage formula: used / (used + avail)
+    denom = used + avail
+    used_pct = round((used / denom) * 100.0, 1) if denom > 0 else 0.0
+    gb = 1024 ** 3
+    return {
+        "exists": True,
+        "total_gb": round(total / gb, 2),
+        "used_gb": round(used / gb, 2),
+        "free_gb": round(avail / gb, 2),
+        "used_pct": used_pct,
+        "st_dev": os.stat(str(path)).st_dev,
+    }
+
+
+def _git_repo_info(repo_path: Path) -> dict[str, Any]:
+    info: dict[str, Any] = {
+        "name": repo_path.name,
+        "path": str(repo_path),
+        "exists": repo_path.is_dir(),
+        "is_git": (repo_path / ".git").exists(),
+        "branch": None,
+        "head": None,
+        "head_short": None,
+        "subject": None,
+        "dirty_count": 0,
+        "staged_count": 0,
+        "unstaged_count": 0,
+        "untracked_count": 0,
+    }
+    if not info["is_git"]:
+        return info
+
+    rc_b, out_b, _ = _run_cmd(["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"])
+    if rc_b == 0:
+        info["branch"] = out_b.strip()
+
+    rc_h, out_h, _ = _run_cmd(["git", "-C", str(repo_path), "rev-parse", "HEAD"])
+    if rc_h == 0:
+        full_head = out_h.strip()
+        info["head"] = full_head
+        info["head_short"] = full_head[:8]
+
+    rc_s, out_s, _ = _run_cmd(["git", "-C", str(repo_path), "log", "-1", "--format=%s"])
+    if rc_s == 0:
+        info["subject"] = out_s.strip()
+
+    rc_st, out_st, _ = _run_cmd(["git", "-C", str(repo_path), "status", "--porcelain"])
+    if rc_st == 0:
+        lines = [ln for ln in out_st.splitlines() if ln]
+        staged = 0
+        unstaged = 0
+        untracked = 0
+        for ln in lines:
+            if ln.startswith("??"):
+                untracked += 1
+            else:
+                if len(ln) >= 1 and ln[0] != " ":
+                    staged += 1
+                if len(ln) >= 2 and ln[1] != " ":
+                    unstaged += 1
+        info["dirty_count"] = len(lines)
+        info["staged_count"] = staged
+        info["unstaged_count"] = unstaged
+        info["untracked_count"] = untracked
+
+    return info
+
+
+def _probe_port(port: int, host: str = "127.0.0.1", timeout: float = 0.05) -> bool:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        return sock.connect_ex((host, port)) == 0
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    dev_root = get_dev_root(args.dev_root)
+    lsblk_map = _inspect_lsblk()
+
+    root_path = Path("/")
+    root_vfs = _statvfs_info(root_path)
+    root_blk = lsblk_map.get("/", {})
+    if not root_blk.get("device"):
+        root_blk["device"] = _df_source_for(root_path)
+
+    dev_vfs = _statvfs_info(dev_root)
+    dev_blk = lsblk_map.get(str(dev_root), {})
+    if dev_root.exists() and not dev_blk.get("device"):
+        dev_blk["device"] = _df_source_for(dev_root)
+
+    is_mounted = os.path.ismount(str(dev_root))
+    distinct_st_dev = (
+        bool(dev_vfs.get("exists"))
+        and bool(root_vfs.get("exists"))
+        and dev_vfs.get("st_dev") != root_vfs.get("st_dev")
+    )
+    root_disk = root_blk.get("parent_disk") or ""
+    dev_disk = dev_blk.get("parent_disk") or ""
+    physically_distinct = bool(
+        is_mounted
+        and distinct_st_dev
+        and (
+            (root_disk and dev_disk and root_disk != dev_disk)
+            or (
+                dev_blk.get("device")
+                and root_blk.get("device")
+                and dev_blk.get("device") != root_blk.get("device")
+            )
+        )
+    )
+
+    repos = [_git_repo_info(dev_root / name) for name in SANDBOX_REPOS]
+
+    ports = []
+    for port in range(19081, 19090):
+        ports.append(
+            {
+                "port": port,
+                "service": SANDBOX_PORTS.get(port, "sandbox"),
+                "listening": _probe_port(port),
+            }
+        )
+
+    env_map = build_sandbox_env(dev_root)
+    sandbox_dirs = {
+        k: Path(env_map[k]).is_dir()
+        for k in [
+            "ZOTH_SANDBOX_ROOT",
+            "ZOTH_ISO_OUT",
+            "GOCACHE",
+            "GOMODCACHE",
+            "NPM_CONFIG_CACHE",
+            "VITE_CACHE_DIR",
+            "TMPDIR",
+        ]
+    }
+
+    payload = {
+        "tool": "zoth-sandbox",
+        "version": VERSION,
+        "status": "ok" if (is_mounted and physically_distinct) else "degraded",
+        "isolated": physically_distinct,
+        "mounted": is_mounted,
+        "distinct_filesystem": distinct_st_dev,
+        "distinct_physical_disk": bool(root_disk and dev_disk and root_disk != dev_disk),
+        "primary_root": {
+            "mountpoint": "/",
+            **root_blk,
+            **{k: v for k, v in root_vfs.items() if k != "st_dev"},
+        },
+        "sandbox_mount": {
+            "mountpoint": str(dev_root),
+            **dev_blk,
+            **{k: v for k, v in dev_vfs.items() if k != "st_dev"},
+        },
+        "sandbox_dirs": sandbox_dirs,
+        "repos": repos,
+        "ports": ports,
+    }
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        badge = "ISOLATED" if physically_distinct else "NOT ISOLATED"
+        print(f"zoth-sandbox v{VERSION} — Dual-Boot Sandbox Status [{badge}]")
+        print("-" * 74)
+        pr = payload["primary_root"]
+        sm = payload["sandbox_mount"]
+        print(
+            f"Primary  /            : {pr.get('device', '?')} (disk={pr.get('parent_disk', '?')}) "
+            f"| free {pr.get('free_gb', '?')} GB / {pr.get('total_gb', '?')} GB ({pr.get('used_pct', '?')}% used)"
+        )
+        print(
+            f"Sandbox  {str(dev_root):<13}: {sm.get('device', '?')} (disk={sm.get('parent_disk', '?')}, "
+            f"label={sm.get('label') or '-'}) | free {sm.get('free_gb', '?')} GB / {sm.get('total_gb', '?')} GB "
+            f"({sm.get('used_pct', '?')}% used)"
+        )
+        print(
+            f"Physical Isolation    : mounted={is_mounted} distinct_fs={distinct_st_dev} "
+            f"distinct_disk={payload['distinct_physical_disk']}"
+        )
+        print("\nSandboxed Repositories:")
+        for r in repos:
+            if not r["exists"]:
+                print(f"  - {r['name']:<20} MISSING ({r['path']})")
+                continue
+            dirty_str = f"dirty={r['dirty_count']}" if r["dirty_count"] else "clean"
+            print(
+                f"  - {r['name']:<20} {str(r['branch']):<12} {str(r['head_short']):<10} {dirty_str}"
+            )
+        print("\nSandbox Port Allocations (19081-19089):")
+        for p in ports:
+            state = "LISTENING" if p["listening"] else "free"
+            print(f"  - 127.0.0.1:{p['port']}  [{state:<9}]  {p['service']}")
+
+    return 0 if (is_mounted and physically_distinct) else 1
+
+
+def cmd_env(args: argparse.Namespace) -> int:
+    dev_root = get_dev_root(args.dev_root)
+    env_map = build_sandbox_env(dev_root)
+    if not args.no_mkdir:
+        ensure_sandbox_dirs(env_map, dev_root)
+
+    if args.json:
+        print(json.dumps({"dev_root": str(dev_root), "env": env_map}, indent=2))
+    else:
+        for key, value in env_map.items():
+            print(f"export {key}={shlex.quote(value)}")
+    return 0
+
+
+def cmd_exec(args: argparse.Namespace) -> int:
+    cmd = list(args.command)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        print("Usage: zoth-sandbox exec -- <command> [args...]", file=sys.stderr)
+        return 2
+
+    dev_root = get_dev_root(args.dev_root)
+    env_map = build_sandbox_env(dev_root)
+    ensure_sandbox_dirs(env_map, dev_root)
+
+    child_env = os.environ.copy()
+    child_env.update(env_map)
+
+    if args.json:
+        try:
+            proc = subprocess.run(cmd, env=child_env, capture_output=True, text=True, check=False)
+        except OSError as exc:
+            print(
+                json.dumps(
+                    {
+                        "command": cmd,
+                        "returncode": 127,
+                        "stdout": "",
+                        "stderr": str(exc),
+                        "sandbox_env": env_map,
+                    },
+                    indent=2,
+                )
+            )
+            return 127
+        print(
+            json.dumps(
+                {
+                    "command": cmd,
+                    "returncode": proc.returncode,
+                    "stdout": proc.stdout,
+                    "stderr": proc.stderr,
+                    "sandbox_env": env_map,
+                },
+                indent=2,
+            )
+        )
+        return proc.returncode
+
+    try:
+        proc = subprocess.run(cmd, env=child_env, check=False)
+        return proc.returncode
+    except FileNotFoundError:
+        print(f"zoth-sandbox exec: command not found: {cmd[0]}", file=sys.stderr)
+        return 127
+    except OSError as exc:
+        print(f"zoth-sandbox exec: {exc}", file=sys.stderr)
+        return 126
+
+
+def _resolve_chroot_bin(explicit: str | None, dev_root: Path) -> Path:
+    if explicit:
+        return Path(explicit)
+    # 1. If running directly from <repo>/config/includes.chroot/usr/local/bin/zoth-sandbox
+    here = Path(__file__).resolve().parent
+    if here.name == "bin" and here.parent.name == "local" and here.parent.parent.name == "usr":
+        if (here.parent.parent.parent.name == "includes.chroot"):
+            return here
+    # 2. If running from <repo>/bin/zoth-sandbox
+    candidate_repo = here.parent / "config" / "includes.chroot" / "usr" / "local" / "bin"
+    if candidate_repo.is_dir():
+        return candidate_repo
+    # 3. Default to sandbox zoth-os repo
+    return dev_root / "zoth-os" / "config" / "includes.chroot" / "usr" / "local" / "bin"
+
+
+def _parse_shebang(first_line: str) -> str | None:
+    if not first_line.startswith("#!"):
+        return None
+    parts = first_line[2:].strip().split()
+    if not parts:
+        return None
+    first = Path(parts[0]).name
+    if first == "env":
+        for tok in parts[1:]:
+            if not tok.startswith("-"):
+                return Path(tok).name
+        return None
+    return first
+
+
+def cmd_audit_chroot(args: argparse.Namespace) -> int:
+    dev_root = get_dev_root(args.dev_root)
+    chroot_bin = _resolve_chroot_bin(args.chroot_bin, dev_root)
+    if not chroot_bin.is_dir():
+        err = {"status": "fail", "error": f"chroot bin directory not found: {chroot_bin}"}
+        if args.json:
+            print(json.dumps(err, indent=2))
+        else:
+            print(f"[FAIL] {err['error']}", file=sys.stderr)
+        return 1
+
+    # Pin py_compile temp artifact strictly inside sandbox tmp when available
+    sandbox_tmp = dev_root / ".sandbox" / "tmp"
+    if sandbox_tmp.is_dir() and os.access(sandbox_tmp, os.W_OK):
+        pyc_dir = sandbox_tmp
+    else:
+        pyc_dir = Path(tempfile.gettempdir())
+    pyc_path = pyc_dir / f"zoth_sandbox_audit_{os.getpid()}.pyc"
+
+    total_entries = 0
+    regular_files = 0
+    symlinks = 0
+    elf_binaries = 0
+    scripts_checked = 0
+    bash_checked = 0
+    sh_checked = 0
+    python_checked = 0
+    node_checked = 0
+    other_scripts = 0
+
+    missing_exec_bit: list[str] = []
+    invalid_shebang: list[dict[str, str]] = []
+    syntax_errors: list[dict[str, str]] = []
+    broken_local_symlinks: list[dict[str, str]] = []
+    external_chroot_symlinks = 0
+
+    has_node = shutil.which("node") is not None
+
+    try:
+        for entry in sorted(chroot_bin.iterdir()):
+            total_entries += 1
+            if entry.is_symlink():
+                symlinks += 1
+                target = os.readlink(entry)
+                if target.startswith("/") or target.startswith(".."):
+                    external_chroot_symlinks += 1
+                else:
+                    resolved_rel = chroot_bin / target
+                    if not resolved_rel.exists() and not resolved_rel.is_symlink():
+                        broken_local_symlinks.append({"name": entry.name, "target": target})
+                continue
+
+            if not entry.is_file():
+                continue
+
+            regular_files += 1
+            st = entry.stat()
+            if not (st.st_mode & stat.S_IXUSR):
+                missing_exec_bit.append(entry.name)
+
+            try:
+                raw = entry.read_bytes()
+            except OSError as exc:
+                syntax_errors.append({"name": entry.name, "kind": "io", "error": str(exc)})
+                continue
+
+            if raw.startswith(b"\x7fELF"):
+                elf_binaries += 1
+                continue
+
+            first_line = raw.splitlines()[0].decode("utf-8", errors="replace").strip() if raw else ""
+            interp = _parse_shebang(first_line)
+            if not interp:
+                invalid_shebang.append({"name": entry.name, "head": first_line[:60]})
+                continue
+
+            scripts_checked += 1
+            if interp == "bash":
+                bash_checked += 1
+                rc, _, stderr = _run_cmd(["bash", "-n", str(entry)])
+                if rc != 0:
+                    syntax_errors.append(
+                        {"name": entry.name, "kind": "bash", "error": stderr.strip()}
+                    )
+            elif interp == "sh":
+                sh_checked += 1
+                rc, _, stderr = _run_cmd(["sh", "-n", str(entry)])
+                if rc != 0:
+                    syntax_errors.append(
+                        {"name": entry.name, "kind": "sh", "error": stderr.strip()}
+                    )
+            elif interp.startswith("python"):
+                python_checked += 1
+                try:
+                    py_compile.compile(str(entry), cfile=str(pyc_path), doraise=True)
+                except py_compile.PyCompileError as exc:
+                    syntax_errors.append(
+                        {"name": entry.name, "kind": "python", "error": str(exc)}
+                    )
+            elif interp == "node":
+                node_checked += 1
+                if has_node:
+                    rc, _, stderr = _run_cmd(["node", "--check", str(entry)])
+                    if rc != 0:
+                        syntax_errors.append(
+                            {"name": entry.name, "kind": "node", "error": stderr.strip()}
+                        )
+            else:
+                other_scripts += 1
+    finally:
+        try:
+            pyc_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    passed = (
+        len(missing_exec_bit) == 0
+        and len(invalid_shebang) == 0
+        and len(syntax_errors) == 0
+        and len(broken_local_symlinks) == 0
+    )
+
+    report = {
+        "tool": "zoth-sandbox",
+        "command": "audit-chroot",
+        "chroot_bin": str(chroot_bin),
+        "status": "ok" if passed else "fail",
+        "passed": passed,
+        "counts": {
+            "total_entries": total_entries,
+            "regular_files": regular_files,
+            "symlinks": symlinks,
+            "external_chroot_symlinks": external_chroot_symlinks,
+            "elf_binaries": elf_binaries,
+            "scripts_checked": scripts_checked,
+            "bash_checked": bash_checked,
+            "sh_checked": sh_checked,
+            "python_checked": python_checked,
+            "node_checked": node_checked,
+            "other_scripts": other_scripts,
+        },
+        "issues": {
+            "missing_exec_bit": missing_exec_bit,
+            "invalid_shebang": invalid_shebang,
+            "syntax_errors": syntax_errors,
+            "broken_local_symlinks": broken_local_symlinks,
+        },
+    }
+
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        badge = "PASS" if passed else "FAIL"
+        print(f"zoth-sandbox audit-chroot [{badge}] — {chroot_bin}")
+        print(
+            f"  entries={total_entries} regular={regular_files} symlinks={symlinks} "
+            f"(external_chroot={external_chroot_symlinks}) elf={elf_binaries} scripts={scripts_checked} "
+            f"(bash={bash_checked}, sh={sh_checked}, py={python_checked}, node={node_checked})"
+        )
+        print(
+            f"  missing_+x={len(missing_exec_bit)} bad_shebang={len(invalid_shebang)} "
+            f"syntax_errors={len(syntax_errors)} broken_local_symlinks={len(broken_local_symlinks)}"
+        )
+        for name in missing_exec_bit:
+            print(f"  [!] Missing +x: {name}")
+        for item in invalid_shebang:
+            print(f"  [!] Invalid shebang: {item['name']} ({item['head']!r})")
+        for item in syntax_errors:
+            print(f"  [!] Syntax error ({item['kind']}): {item['name']} -> {item['error']}")
+        for item in broken_local_symlinks:
+            print(f"  [!] Broken local symlink: {item['name']} -> {item['target']}")
+
+    return 0 if passed else 1
+
+
+def _recent_commits(repo_path: Path, limit: int = 200) -> list[str]:
+    rc, out, _ = _run_cmd(["git", "-C", str(repo_path), "log", f"-n{limit}", "--format=%H"])
+    if rc != 0:
+        return []
+    return [ln.strip() for ln in out.splitlines() if ln.strip()]
+
+
+def cmd_diff_primary(args: argparse.Namespace) -> int:
+    dev_root = get_dev_root(args.dev_root)
+    primary_root = Path(args.primary_root or DEFAULT_PRIMARY_ROOT)
+
+    comparisons: list[dict[str, Any]] = []
+    for name in SANDBOX_REPOS:
+        sb_path = dev_root / name
+        pr_path = primary_root / name
+        sb = _git_repo_info(sb_path)
+        pr = _git_repo_info(pr_path)
+
+        in_sync = bool(sb["head"] and pr["head"] and sb["head"] == pr["head"])
+        ahead: int | None = None
+        behind: int | None = None
+        if sb["is_git"] and pr["is_git"] and sb["head"] and pr["head"]:
+            if in_sync:
+                ahead = 0
+                behind = 0
+            else:
+                sb_log = _recent_commits(sb_path)
+                pr_log = _recent_commits(pr_path)
+                pr_set = set(pr_log)
+                sb_set = set(sb_log)
+                if pr["head"] in sb_set:
+                    ahead = sb_log.index(pr["head"])
+                    behind = 0
+                elif sb["head"] in pr_set:
+                    ahead = 0
+                    behind = pr_log.index(sb["head"])
+                else:
+                    # Diverged: count up to first common ancestor in recent window
+                    common = next((h for h in sb_log if h in pr_set), None)
+                    if common:
+                        ahead = sb_log.index(common)
+                        behind = pr_log.index(common)
+
+        comparisons.append(
+            {
+                "repo": name,
+                "in_sync": in_sync,
+                "ahead_of_primary": ahead,
+                "behind_primary": behind,
+                "sandbox": sb,
+                "primary": pr,
+            }
+        )
+
+    payload = {
+        "tool": "zoth-sandbox",
+        "command": "diff-primary",
+        "read_only": True,
+        "dev_root": str(dev_root),
+        "primary_root": str(primary_root),
+        "repos": comparisons,
+    }
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"zoth-sandbox diff-primary (READ-ONLY)")
+        print(f"  Sandbox : {dev_root}")
+        print(f"  Primary : {primary_root}")
+        print("-" * 82)
+        for c in comparisons:
+            sb = c["sandbox"]
+            pr = c["primary"]
+            if c["in_sync"]:
+                rel = "IN SYNC"
+            elif c["ahead_of_primary"] is not None:
+                rel = f"+{c['ahead_of_primary']}/-{c['behind_primary']}"
+            else:
+                rel = "DIFF"
+            sb_desc = f"{sb['branch'] or '-'}@{sb['head_short'] or 'missing'} (dirty={sb['dirty_count']})"
+            pr_desc = f"{pr['branch'] or '-'}@{pr['head_short'] or 'missing'} (dirty={pr['dirty_count']})"
+            print(f"  {c['repo']:<18} [{rel:<9}]  sandbox={sb_desc:<28} primary={pr_desc}")
+
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit machine-readable JSON")
+    parent.add_argument(
+        "--dev-root",
+        default=argparse.SUPPRESS,
+        help=f"Override sandbox dev root (default: $ZOTH_DEV_ROOT or {DEFAULT_DEV_ROOT})",
+    )
+
+    parser = argparse.ArgumentParser(
+        prog="zoth-sandbox",
+        description="ZothOS Sovereign Dual-Boot Sandbox CLI — zero-write isolation on /mnt/zoth-dev.",
+        parents=[parent],
+    )
+    parser.set_defaults(json=False, dev_root=None)
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_status = sub.add_parser(
+        "status",
+        parents=[parent],
+        help="Verify physical drive isolation, free space, sandbox repos & port allocations",
+    )
+    p_status.set_defaults(func=cmd_status)
+
+    p_env = sub.add_parser(
+        "env",
+        parents=[parent],
+        help="Print POSIX shell exports pinning caches, tmp & ISO output to /mnt/zoth-dev",
+    )
+    p_env.add_argument(
+        "--no-mkdir",
+        action="store_true",
+        help="Do not auto-create sandbox cache/tmp directories",
+    )
+    p_env.set_defaults(func=cmd_env)
+
+    p_exec = sub.add_parser(
+        "exec",
+        parents=[parent],
+        help="Execute a command inside the isolated sandbox environment",
+    )
+    p_exec.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="Command to execute (prefix with -- to pass flags to the child command)",
+    )
+    p_exec.set_defaults(func=cmd_exec)
+
+    p_audit = sub.add_parser(
+        "audit-chroot",
+        parents=[parent],
+        help="Audit config/includes.chroot/usr/local/bin (+x bit, shebangs, bash/python/node syntax)",
+    )
+    p_audit.add_argument(
+        "--chroot-bin",
+        default=None,
+        help="Path to chroot usr/local/bin directory to audit",
+    )
+    p_audit.set_defaults(func=cmd_audit_chroot)
+
+    p_diff = sub.add_parser(
+        "diff-primary",
+        parents=[parent],
+        help="Read-only HEAD/dirty comparison between /mnt/zoth-dev repos and /home/zoth/NullAITech",
+    )
+    p_diff.add_argument(
+        "--primary-root",
+        default=DEFAULT_PRIMARY_ROOT,
+        help=f"Primary repos root (default: {DEFAULT_PRIMARY_ROOT})",
+    )
+    p_diff.set_defaults(func=cmd_diff_primary)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -3,11 +3,18 @@
 # and generate a matching zothos-join-iso.sh. Run as your normal user after pack-iso.sh.
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -n "${ZOTH_ISO_OUT:-}" ]]; then
+    ISO_OUT_DIR="$ZOTH_ISO_OUT"
+elif [[ -d "/mnt/zoth-dev/iso-builds" ]] && mountpoint -q "/mnt/zoth-dev" 2>/dev/null; then
+    ISO_OUT_DIR="/mnt/zoth-dev/iso-builds"
+else
+    ISO_OUT_DIR="$PROJECT_DIR/build"
+fi
 ZOTHOS_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION")"
 ISO_VER="${ZOTHOS_VERSION%.*}"
 ISO_NAME="zothos-${ISO_VER}-amd64.iso"
-OUT="$PROJECT_DIR/build/release-v${ZOTHOS_VERSION}"
-ISO="$PROJECT_DIR/build/$ISO_NAME"
+OUT="$ISO_OUT_DIR/release-v${ZOTHOS_VERSION}"
+ISO="$ISO_OUT_DIR/$ISO_NAME"
 [[ -f "$ISO" ]] || { echo "Missing $ISO - run build-iso.sh / pack-iso.sh first" >&2; exit 1; }
 rm -rf "$OUT"; mkdir -p "$OUT"; cd "$OUT"
 SHA=$(nice -n 10 sha256sum "$ISO" | awk '{print $1}')

@@ -103,6 +103,8 @@ zoth-vps status            # Inspect 24/7 remote VPS stack (Hermes, Docker, Stri
 zoth-vps tunnel            # Forward private VPS dashboards (Uptime Kuma, n8n, Webchat, Vault)
 zoth-memory-vault recall   # Search past Hermes + AGY sessions & unfinished threads
 zoth-ghostmode on          # Enable Tor transparent routing & ephemeral MAC/hostname
+zoth-sandbox status        # Verify dual-boot /mnt/zoth-dev isolation, repos & chroot integrity
+zothnet-tor-mode status    # Inspect 3/5-hop Sphinx mixnet, socks5h:// proxy & cover chaff
 ```
 
 ---
@@ -157,7 +159,7 @@ zoth-os/
 └── tests/                 # 25 pytest files (135 hygiene, chroot & launcher checks)
 ```
 
-- **Security & Trust:** [`SECURITY.md`](SECURITY.md) &middot; [`docs/VERIFYING.md`](docs/VERIFYING.md) &middot; [`REPRODUCIBLE_BUILDS.md`](REPRODUCIBLE_BUILDS.md)
+- **Security & Trust:** [`SECURITY.md`](SECURITY.md) &middot; [`docs/VERIFYING.md`](docs/VERIFYING.md) &middot; [`REPRODUCIBLE_BUILDS.md`](REPRODUCIBLE_BUILDS.md) &middot; [`docs/DUALBOOT_SANDBOX.md`](docs/DUALBOOT_SANDBOX.md)
 - **Desktop Hotkeys:** `Meta` (Kickoff Menu) &middot; `Ctrl+Alt+T` (Konsole) &middot; `Meta+V` (Zoth Vault) &middot; `Meta+S` (Zoth Studio)
 
 </details>

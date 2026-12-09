@@ -28,11 +28,22 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK_DIR="$PROJECT_DIR/build/live_workspace"
+# Dual-boot / sandbox ISO output override: keeps multi-GB workspace & ISO off primary NVMe /
+if [[ -n "${ZOTH_ISO_OUT:-}" ]]; then
+    ISO_OUT_DIR="$ZOTH_ISO_OUT"
+elif [[ -d "/mnt/zoth-dev/iso-builds" ]] && mountpoint -q "/mnt/zoth-dev" 2>/dev/null; then
+    ISO_OUT_DIR="/mnt/zoth-dev/iso-builds"
+else
+    ISO_OUT_DIR="$PROJECT_DIR/build"
+fi
+mkdir -p "$ISO_OUT_DIR"
+WORK_DIR="${ZOTH_ISO_WORK_DIR:-$ISO_OUT_DIR/live_workspace}"
+BUILD_LOG="${ZOTH_ISO_LOG:-$ISO_OUT_DIR/lb-build.log}"
 ZOTHOS_VERSION="$(tr -d '[:space:]' < "$PROJECT_DIR/VERSION")"   # e.g. 3.2.0
 ISO_VER="${ZOTHOS_VERSION%.*}"                                   # e.g. 3.2
 ISO_NAME="zothos-${ISO_VER}-amd64.iso"
 SQUASHFS_PROCS="${ZOTHOS_SQUASHFS_PROCS:-6}"                     # thermal cap; override via env
+echo -e "${CYAN}[i] ISO output directory: ${ISO_OUT_DIR}${RESET}"
 
 echo -e "${CYAN}[1/6] Verifying host build prerequisites...${RESET}"
 MISSING_PKGS=()
@@ -246,17 +257,17 @@ echo -e "${YELLOW}[*] This will bootstrap the Debian base, fetch security & AI p
 # setting it breaks binary_grub_cfg/binary_syslinux (cp: cannot stat /usr/lib/live/share/bootloaders/...).
 unset LIVE_BUILD
 # (MKSQUASHFS_OPTIONS + SOURCE_DATE_EPOCH set above; no CLI timestamp flags)
-nice -n 10 lb build 2>&1 | tee /tmp/lb-build.log
+nice -n 10 lb build 2>&1 | tee "$BUILD_LOG"
 
 if [[ -f live-image-amd64.hybrid.iso ]]; then
-    mv live-image-amd64.hybrid.iso "$PROJECT_DIR/build/${ISO_NAME}"
-    chmod 644 "$PROJECT_DIR"/build/zothos-*.iso || true
-    chown "$SUDO_USER:$SUDO_USER" "$PROJECT_DIR"/build/zothos-*.iso 2>/dev/null || true
-    cd "$PROJECT_DIR/build"
-    sha256sum ${ISO_NAME} > ${ISO_NAME}.sha256
-    echo -e "\n${GREEN}${BOLD}[✓] SUCCESS: ZOTHOS ISO built at: $PROJECT_DIR/build/${ISO_NAME}${RESET}\n"
+    mv live-image-amd64.hybrid.iso "$ISO_OUT_DIR/${ISO_NAME}"
+    chmod 644 "$ISO_OUT_DIR/${ISO_NAME}" || true
+    chown "$SUDO_USER:$SUDO_USER" "$ISO_OUT_DIR/${ISO_NAME}" 2>/dev/null || true
+    cd "$ISO_OUT_DIR"
+    sha256sum "${ISO_NAME}" > "${ISO_NAME}.sha256"
+    echo -e "\n${GREEN}${BOLD}[✓] SUCCESS: ZOTHOS ISO built at: $ISO_OUT_DIR/${ISO_NAME}${RESET}\n"
 else
-    echo -e "\n${RED}[✗] FAILED: no ISO produced. See /tmp/lb-build.log and $WORK_DIR${RESET}"
-    grep -E "Failed to fetch|Unable to locate package|no installation candidate" /tmp/lb-build.log | sort -u | head -20 || true
+    echo -e "\n${RED}[✗] FAILED: no ISO produced. See $BUILD_LOG and $WORK_DIR${RESET}"
+    grep -E "Failed to fetch|Unable to locate package|no installation candidate" "$BUILD_LOG" | sort -u | head -20 || true
     exit 1
 fi
