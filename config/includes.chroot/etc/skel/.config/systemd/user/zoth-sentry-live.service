@@ -1,6 +1,6 @@
 [Unit]
 Description=Zoth Sentry Tailscale Live View & Lock-Gated Motion Detector (:8499)
-After=network.target
+After=network.target network-online.target
 
 [Service]
 Type=simple

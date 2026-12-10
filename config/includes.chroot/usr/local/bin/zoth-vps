@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# zoth-vps — Sovereign 24/7 VPS Control CLI for ZothOS
+# zoth-vps — Sovereign 24/7 VPS Control CLI for ZothOS (v2.0)
 set -euo pipefail
 
 VPS_HOST="${ZOTH_VPS_HOST:-186.242.213.1}"
 VPS_USER="${ZOTH_VPS_USER:-zoth}"
+VPS_HOME="${ZOTH_VPS_HOME:-/home/${VPS_USER}}"
 CMD="${1:-status}"
 
 usage() {
@@ -11,19 +12,33 @@ usage() {
 zoth-vps — Control your 24/7 Sovereign VPS (186.242.213.1)
 
 Usage:
-  zoth-vps status         Show VPS RAM/Disk, systemd services, Docker stack & APIs
+  zoth-vps doctor         Run 15-point automated VPS health, tuning, backup & Curbs API verification
+  zoth-vps status         Show VPS RAM/Disk, TCP BBR, systemd services, Docker stack & timers
+  zoth-vps summary        Instant executive brief: host, backups, 8 sites, PR merges, GPU packs & stream
+  zoth-vps telemetry      Print live Postgres/Redis host, API & tuning telemetry JSON
+  zoth-vps backup [run]   Show verified 6-hour hot backup status (or trigger immediate hot backup)
+  zoth-vps pr-audit       Run Track #11 Autonomous PR Auditor & Safe Auto-Merger (--dry-run supported)
+  zoth-vps util <path>    Query isolated Sovereign Utility API (:4110), e.g.:
+                            zoth-vps util "/api/util/site-audit?url=https://nullai.tech"
+                            zoth-vps util "/api/util/dns-ssl?domain=api.coastalcurb.com"
   zoth-vps ssh            Open interactive shell as locked-down zoth user
   zoth-vps tmux [name]    Attach or create persistent tmux session (default: work)
-  zoth-vps tunnel         Forward private VPS dashboards to localhost:
-                            Uptime Kuma  -> http://127.0.0.1:13001
-                            n8n          -> http://127.0.0.1:15678
-                            Hermes Chat  -> http://127.0.0.1:18788
-                            Memory Vault -> http://127.0.0.1:18161
+  zoth-vps tunnel         Forward private VPS dashboards & Utility API to localhost:
+                            Mission Control v4 -> http://127.0.0.1:18790
+                            Utility API Hub    -> http://127.0.0.1:14110
+                            Stream HUD         -> http://127.0.0.1:18799
+                            Uptime Kuma        -> http://127.0.0.1:13001
+                            n8n                -> http://127.0.0.1:15678
+                            Hermes Chat        -> http://127.0.0.1:18788
+                            Memory Vault       -> http://127.0.0.1:18161
   zoth-vps stripe-sync    Trigger live Coastal Curb Stripe payment reconciliation
   zoth-vps watchdog       Run live 6-endpoint production health watchdog
   zoth-vps digest         Send CoastalCurb + HatchVB executive digest email now
-  zoth-vps agents         Show live 24/7 autonomous VPS agent runs, PRs & README queue
-  zoth-vps run-agent <t>  Trigger agent now: readme | studio-qa | os-foundry | vr-builder | growth-ops
+  zoth-vps agents         Show live 24/7 autonomous VPS agent runs, PRs & queues
+  zoth-vps run-agent <t>  Trigger agent: readme|studio-qa|colab-gpu|pr-auditor|nullai-ops|nft-ops|x-poster|os-foundry|vr-builder|growth-ops
+  zoth-vps gpu-job <py>   Upload & run a Python script on Google Colab Tesla T4 GPU via VPS
+  zoth-vps sites          Run live 8-endpoint site-sentinel probe
+  zoth-vps stream <cmd>   Control 24/7 VPS X Live broadcast: start|stop|status|snapshot|skip|scene|say|heartbeat
   zoth-vps build-iso      Start fresh ZothOS v3.4.0 ISO build on VPS inside tmux
   zoth-vps tailscale      Print Tailscale status or login URL on VPS
   zoth-vps --help         Show this help
@@ -34,21 +49,136 @@ case "$CMD" in
   -h|--help|help)
     usage
     ;;
+  doctor)
+    ssh "root@${VPS_HOST}" 'python3 - <<'\''PY'\''
+import json, pathlib, sqlite3, subprocess, time, urllib.request
+
+checks = []
+def add(name, ok, detail):
+    checks.append((name, bool(ok), str(detail)))
+
+# 1. TCP BBR + qdisc
+cc = pathlib.Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip()
+qd = pathlib.Path("/proc/sys/net/core/default_qdisc").read_text().strip()
+add("Kernel TCP BBR + fq", cc == "bbr" and qd == "fq", f"{cc} / {qd}")
+
+# 2. SSHD key-only hardening
+sshd_t = subprocess.check_output(["sshd", "-T"], text=True)
+pw_no = "passwordauthentication no" in sshd_t
+root_key = "permitrootlogin without-password" in sshd_t
+add("SSHD key-only auth", pw_no and root_key, f"pw_no={pw_no} root_key_only={root_key}")
+
+# 3. Avahi masked (no UDP 5353)
+ss_u = subprocess.check_output(["ss", "-ulnp"], text=True)
+add("No Avahi UDP 5353", ":5353 " not in ss_u, "clean" if ":5353 " not in ss_u else "port 5353 open")
+
+# 4. Zero failed systemd units
+failed = [l for l in subprocess.check_output(["systemctl", "--failed", "--no-legend", "--plain"], text=True).splitlines() if l.strip()]
+add("Zero failed systemd units", len(failed) == 0, f"{len(failed)} failed")
+
+# 5-10. Core HTTP APIs (read-only health probes)
+def http_ok(url):
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(url, timeout=8) as r:
+            body = r.read().decode("utf-8", "ignore")
+            return r.status == 200, int((time.monotonic() - t0) * 1000), body
+    except Exception as e:
+        return False, int((time.monotonic() - t0) * 1000), str(e)
+
+ok, ms, body = http_ok("http://127.0.0.1:4101/health")
+up = json.loads(body).get("uptimeSec", 0) if ok and body.startswith("{") else 0
+add("CoastalCurb API (:4101)", ok, f"HTTP 200 {ms}ms uptime={up}s" if ok else body[:60])
+
+ok, ms, body = http_ok("http://127.0.0.1:4102/health")
+up = json.loads(body).get("uptimeSec", 0) if ok and body.startswith("{") else 0
+add("HatchVB API (:4102)", ok, f"HTTP 200 {ms}ms uptime={up}s" if ok else body[:60])
+
+ok, ms, body = http_ok("http://127.0.0.1:4110/health")
+add("Utility API Hub (:4110)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+
+ok, ms, body = http_ok("http://127.0.0.1:8790/health")
+add("Mission Control v4 (:8790)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+
+ok, ms, body = http_ok("http://127.0.0.1:8799/")
+add("Broadcast HUD (:8799)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+
+ok, ms, body = http_ok("http://127.0.0.1:8161/health")
+add("Memory Vault (:8161)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+
+# 11. Docker stack 4/4
+d_names = subprocess.check_output(["docker", "ps", "--format", "{{.Names}}"], text=True).splitlines()
+add("Docker stack (4 containers)", len(d_names) >= 4, f"{len(d_names)} up: " + ",".join(sorted(d_names)))
+
+# 12. Uptime Kuma monitors active & UP
+con = sqlite3.connect("file:/srv/zoth-stack/kuma-data/kuma.db?mode=ro", uri=True, timeout=10.0)
+mons = con.execute("SELECT m.id, (SELECT h.status FROM heartbeat h WHERE h.monitor_id=m.id ORDER BY h.id DESC LIMIT 1) FROM monitor m WHERE m.active=1").fetchall()
+con.close()
+kuma_up = sum(1 for _, st in mons if st == 1)
+add("Uptime Kuma monitors UP", len(mons) >= 10 and kuma_up == len(mons), f"{kuma_up}/{len(mons)} UP")
+
+# 13. Postgres NVMe + telemetry warehouse
+pg = subprocess.check_output(["docker", "exec", "zoth-postgres", "psql", "-U", "zoth", "-d", "zoth_ops", "-tAc", "SELECT current_setting($$random_page_cost$$) || $$|$$ || (SELECT count(*) FROM zoth_telemetry.host_samples);"], text=True).strip()
+rpc, hrows = pg.split("|") if "|" in pg else ("?", "0")
+add("Postgres NVMe + Telemetry", rpc == "1.1" and int(hrows) >= 1, f"random_page_cost={rpc} host_samples={hrows}")
+
+# 14. Redis LRU + telemetry cache
+env = dict(line.strip().split("=", 1) for line in pathlib.Path("/srv/zoth-stack/.env").read_text().splitlines() if "=" in line and not line.strip().startswith("#"))
+rpass = env.get("REDIS_PASSWORD", "").strip(chr(34) + chr(39))
+rkeys = subprocess.check_output(["docker", "exec", "zoth-redis", "redis-cli", "--no-auth-warning", "-a", rpass, "KEYS", "zoth:*"], text=True).splitlines()
+add("Redis live telemetry cache", "zoth:telemetry:latest" in rkeys, f"keys={len(rkeys)}")
+
+# 15. Verified 6-hour hot backup fresh (<7h) & all items integrity_ok
+bkp = json.loads(pathlib.Path("/var/lib/zoth-backup-status.json").read_text())
+age_m = int((time.time() * 1000 - bkp.get("tsMs", 0)) / 60000)
+b_ok = bool(bkp.get("ok"))
+b_cnt = len(bkp.get("items", []))
+add("6h Verified Hot Backup", b_ok and age_m < 420, f"ok={b_ok} items={b_cnt} age={age_m}m")
+
+passed = sum(1 for _, ok, _ in checks if ok)
+print(f"=== ZOTH SOVEREIGN VPS DOCTOR ({passed}/{len(checks)} PASS) ===")
+for name, ok, detail in checks:
+    tag = "PASS" if ok else "FAIL"
+    print(f"  [{tag}] {name:28s} — {detail}")
+raise SystemExit(0 if passed == len(checks) else 1)
+PY'
+    ;;
   status)
     ssh "root@${VPS_HOST}" '
       echo "=== SYSTEM ==="
       uptime
       free -h | sed -n "1,2p"
       df -h / | sed -n "1,2p"
+      echo "TCP: $(cat /proc/sys/net/ipv4/tcp_congestion_control) | qdisc: $(cat /proc/sys/net/core/default_qdisc) | swappiness: $(cat /proc/sys/vm/swappiness)"
       echo "=== SERVICES ==="
-      for s in coastalcurb-api hatchvb-api caddy zoth-hermes-gateway zoth-hermes-webchat zoth-memory-vault tailscaled docker; do
+      for s in coastalcurb-api hatchvb-api caddy zoth-utility-api zoth-hermes-gateway zoth-hermes-webchat zoth-memory-vault zoth-agent-dashboard zoth-vps-stream-hud zoth-vps-broadcaster tailscaled docker; do
         printf "  %-24s %s\n" "$s" "$(systemctl is-active "$s" 2>/dev/null || echo inactive)"
       done
       echo "=== DOCKER ==="
       docker ps --format "  {{.Names}}\t{{.Status}}\t{{.Ports}}"
+      echo "=== FAILED UNITS ==="
+      systemctl --failed --no-legend --plain | head -n 5 || true
       echo "=== TIMERS ==="
       systemctl list-timers --all --no-pager | grep zoth- || true
     '
+    ;;
+  telemetry)
+    ssh "${VPS_USER}@${VPS_HOST}" 'cat /var/lib/zoth-telemetry-latest.json 2>/dev/null || echo "{\"error\":\"no_telemetry_yet\"}"'
+    ;;
+  backup)
+    if [ "${2:-}" = "run" ]; then
+      ssh "root@${VPS_HOST}" 'systemctl start zoth-sovereign-backup.service && cat /var/lib/zoth-backup-status.json'
+    else
+      ssh "${VPS_USER}@${VPS_HOST}" 'cat /var/lib/zoth-backup-status.json 2>/dev/null || echo "{\"error\":\"no_backup_status\"}"'
+    fi
+    ;;
+  pr-audit)
+    shift || true
+    exec ssh "${VPS_USER}@${VPS_HOST}" "node --no-warnings ${VPS_HOME}/agents/pr-auditor.mjs $*"
+    ;;
+  util)
+    ENDPOINT="${2:-/api/util/docs}"
+    ssh "${VPS_USER}@${VPS_HOST}" "curl -sS 'http://127.0.0.1:4110${ENDPOINT}' && echo ''"
     ;;
   ssh)
     exec ssh "${VPS_USER}@${VPS_HOST}"
@@ -59,11 +189,17 @@ case "$CMD" in
     ;;
   tunnel)
     echo "Opening encrypted SSH tunnel to ${VPS_HOST} (Ctrl+C to close):"
-    echo "  Uptime Kuma  -> http://127.0.0.1:13001"
-    echo "  n8n          -> http://127.0.0.1:15678"
-    echo "  Hermes Chat  -> http://127.0.0.1:18788"
-    echo "  Memory Vault -> http://127.0.0.1:18161"
+    echo "  Mission Control v4 -> http://127.0.0.1:18790"
+    echo "  Utility API Hub    -> http://127.0.0.1:14110"
+    echo "  Stream HUD         -> http://127.0.0.1:18799"
+    echo "  Uptime Kuma        -> http://127.0.0.1:13001"
+    echo "  n8n                -> http://127.0.0.1:15678"
+    echo "  Hermes Chat        -> http://127.0.0.1:18788"
+    echo "  Memory Vault       -> http://127.0.0.1:18161"
     exec ssh -N \
+      -L 18790:127.0.0.1:8790 \
+      -L 14110:127.0.0.1:4110 \
+      -L 18799:127.0.0.1:8799 \
       -L 13001:127.0.0.1:3001 \
       -L 15678:127.0.0.1:5678 \
       -L 18788:127.0.0.1:8788 \
@@ -80,15 +216,124 @@ case "$CMD" in
     ssh "root@${VPS_HOST}" 'node /usr/local/sbin/zoth-ops-autopilot.mjs daily-digest'
     ;;
   agents)
-    ssh "${VPS_USER}@${VPS_HOST}" 'node /home/zoth/agents/runner.mjs status'
+    ssh "${VPS_USER}@${VPS_HOST}" "node --no-warnings ${VPS_HOME}/agents/runner.mjs status"
     ;;
   run-agent)
     TRACK="${2:-status}"
-    exec ssh "${VPS_USER}@${VPS_HOST}" "node /home/zoth/agents/runner.mjs '${TRACK}'"
+    exec ssh "${VPS_USER}@${VPS_HOST}" "node --no-warnings ${VPS_HOME}/agents/runner.mjs '${TRACK}'"
+    ;;
+  gpu-job)
+    LOCAL_PY="${2:-}"
+    GPU="${3:-T4}"
+    if [ -z "$LOCAL_PY" ] || [ ! -f "$LOCAL_PY" ]; then
+      echo "Usage: zoth-vps gpu-job <local_script.py> [T4|L4|A100]" >&2
+      exit 1
+    fi
+    BASE="$(basename "$LOCAL_PY")"
+    scp -q "$LOCAL_PY" "${VPS_USER}@${VPS_HOST}:${VPS_HOME}/agents/job_${BASE}"
+    exec ssh "${VPS_USER}@${VPS_HOST}" "node --no-warnings ${VPS_HOME}/agents/runner.mjs colab-gpu --script '${VPS_HOME}/agents/job_${BASE}' --gpu '${GPU}' --name '${BASE}'"
+    ;;
+  sites)
+    ssh "${VPS_USER}@${VPS_HOST}" "node --no-warnings ${VPS_HOME}/agents/site-sentinel.mjs"
+    ;;
+  summary)
+    ssh "${VPS_USER}@${VPS_HOST}" 'python3 - <<'\''PY'\''
+import json, sqlite3, subprocess
+from pathlib import Path
+up = subprocess.check_output(["uptime", "-p"], text=True).strip()
+load_s = " ".join(Path("/proc/loadavg").read_text().split()[:3])
+mem = subprocess.check_output("free -h | awk \"/Mem:/ {print \\$3\\\" / \\\"\\$2}\"", shell=True, text=True).strip()
+disk = subprocess.check_output("df -h / | awk \"NR==2 {print \\$3\\\" / \\\"\\$2\\\" (\\\"\\$5\\\")\\\"}\"", shell=True, text=True).strip()
+bbr = Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip().upper()
+print("=== SOVEREIGN VPS EXECUTIVE SUMMARY (186.242.213.1) ===")
+print(f"Host:   {up} | Load: {load_s} | RAM: {mem} | NVMe: {disk} | TCP: {bbr}")
+bkp_p = Path("/var/lib/zoth-backup-status.json")
+if bkp_p.is_file():
+    b = json.loads(bkp_p.read_text())
+    ok_n = sum(1 for i in b.get("items", []) if i.get("ok"))
+    st_lbl = "OK" if b.get("ok") else "WARN"
+    b_ts = b.get("timestamp", "")
+    b_cnt = b.get("snapshotCount", 0)
+    b_len = len(b.get("items", []))
+    print(f"Backup: {st_lbl} ({ok_n}/{b_len} verified @ {b_ts} · {b_cnt} snaps)")
+con = sqlite3.connect(f"file:{Path.home() / 'agents' / 'state.db'}?mode=ro", uri=True, timeout=15.0)
+cur = con.cursor()
+pr_n = cur.execute("SELECT COUNT(*) FROM runs WHERE pr_url!=\"\"").fetchone()[0]
+try:
+    pr_m = cur.execute("SELECT COUNT(*) FROM pr_audits WHERE verdict=\"merged\"").fetchone()[0]
+except Exception:
+    pr_m = 0
+prs = cur.execute("SELECT engine, target, pr_url FROM runs WHERE pr_url!=\"\" ORDER BY id DESC LIMIT 6").fetchall()
+sites = cur.execute("SELECT domain, status, latency_ms, ssl_days FROM site_health ORDER BY domain").fetchall()
+gpu_n = cur.execute("SELECT COUNT(*) FROM gpu_jobs WHERE status=\"done\"").fetchone()[0]
+gpu_u = cur.execute("SELECT COUNT(DISTINCT name) FROM gpu_jobs WHERE status=\"done\"").fetchone()[0]
+rm_done = cur.execute("SELECT COUNT(*) FROM readme_queue WHERE status=\"pr_opened\"").fetchone()[0]
+qa_done = cur.execute("SELECT COUNT(*) FROM qa_queue WHERE status=\"pr_opened\"").fetchone()[0]
+print(f"Fleet:  {pr_n} Opened · {pr_m} Auto-Merged (README {rm_done}/76 · QA {qa_done}/50) | {gpu_n} GPU Jobs ({gpu_u} unique PBR packs)")
+print(f"Sites:  {sum(1 for s in sites if s[1]==200)}/{len(sites)} HTTP 200")
+for d, st, ms, ssl in sites:
+    print(f"  - {d:22s} HTTP {st}  {ms:4d}ms  SSL {ssl:2d}d")
+print("Latest PRs:")
+for eng, tgt, url in prs:
+    tag = (eng or "auto").upper()
+    print(f"  - [{tag:4s}] {tgt:34s} {url}")
+st_file = Path("/tmp/zoth-stream-audio-state.json")
+if st_file.is_file():
+    a = json.loads(st_file.read_text())
+    tr = a.get("track", {})
+    h = a.get("host", {})
+    ti, tt, tname, bpm = tr.get("index"), tr.get("total"), tr.get("title"), tr.get("bpm")
+    dn, sp = h.get("displayName"), h.get("speaking")
+    print(f"Stream: Track {ti}/{tt} \"{tname}\" ({bpm} BPM) | Host: {dn} (speaking={sp})")
+PY'
+    ;;
+  stream)
+    ACTION="${2:-status}"
+    case "$ACTION" in
+      start)
+        ssh "root@${VPS_HOST}" 'systemctl enable --now zoth-vps-stream-hud.service zoth-vps-broadcaster.service && sleep 2 && systemctl is-active zoth-vps-broadcaster.service'
+        ;;
+      stop)
+        ssh "root@${VPS_HOST}" 'systemctl disable --now zoth-vps-broadcaster.service || true; echo stopped'
+        ;;
+      snapshot)
+        ssh "${VPS_USER}@${VPS_HOST}" 'rm -f /tmp/vps-stream-preview.png && ffmpeg -y -f x11grab -draw_mouse 0 -video_size 1280x720 -i :99.0 -frames:v 1 /tmp/vps-stream-preview.png >/dev/null 2>&1'
+        scp -q "${VPS_USER}@${VPS_HOST}:/tmp/vps-stream-preview.png" /tmp/vps-stream-preview.png
+        echo "Saved live VPS broadcast frame to /tmp/vps-stream-preview.png"
+        ;;
+      skip)
+        ssh "${VPS_USER}@${VPS_HOST}" 'curl -s -X POST http://127.0.0.1:8790/api/stream/skip -H "Content-Type: application/json" -d "{}" && echo ""'
+        ;;
+      scene)
+        MODE="${3:-auto}"
+        ssh "${VPS_USER}@${VPS_HOST}" "curl -s -X POST http://127.0.0.1:8790/api/stream/scene -H 'Content-Type: application/json' -d '{\"mode\":\"${MODE}\"}' && echo ''"
+        ;;
+      heartbeat)
+        DEV_AVAIL="$(df -BG /mnt/zoth-dev 2>/dev/null | awk 'NR==2 {print $4}' || echo '309G')"
+        REPOS="$(ls -1 /mnt/zoth-dev 2>/dev/null | grep -E '^zoth' | wc -l || echo 5)"
+        ssh "${VPS_USER}@${VPS_HOST}" "cat >/tmp/zoth-laptop-state.json <<JSON
+{\"host\":\"$(hostname)\",\"devFree\":\"${DEV_AVAIL}\",\"repos\":${REPOS},\"dualBoot\":\"ZothOS Primary NVMe + ZothOS 3.3 Lab SATA\",\"ts\":$(date +%s000)}
+JSON
+cat /tmp/zoth-laptop-state.json"
+        ;;
+      say)
+        SPEAKER="${3:-1nc0gn30}"
+        shift 3 || true
+        MSG="$*"
+        if [ -z "$MSG" ]; then
+          echo "Usage: zoth-vps stream say <1nc0gn30|ghostbyte> <message>" >&2
+          exit 1
+        fi
+        ssh "${VPS_USER}@${VPS_HOST}" "python3 -c 'import json,sys,urllib.request; req=urllib.request.Request(\"http://127.0.0.1:8790/api/stream/say\", data=json.dumps({\"speaker\":sys.argv[1],\"text\":sys.argv[2]}).encode(), headers={\"Content-Type\":\"application/json\"}); print(urllib.request.urlopen(req).read().decode())' \"${SPEAKER}\" \"${MSG}\""
+        ;;
+      *)
+        ssh "root@${VPS_HOST}" 'echo "HUD:         $(systemctl is-active zoth-vps-stream-hud.service || true)"; echo "Broadcaster: $(systemctl is-active zoth-vps-broadcaster.service || true)"; cat /tmp/zoth-stream-audio-state.json 2>/dev/null; echo ""'
+        ;;
+    esac
     ;;
   build-iso)
     echo "Launching fresh ZothOS v3.4.0 ISO build inside persistent tmux session 'iso-build' on VPS..."
-    exec ssh -t "root@${VPS_HOST}" "tmux new-session -A -s iso-build 'cd /home/zoth/workspace/zoth-os && git pull && bash build/build-iso.sh; echo BUILD_DONE; exec bash'"
+    exec ssh -t "root@${VPS_HOST}" "tmux new-session -A -s iso-build 'cd ${VPS_HOME}/workspace/zoth-os && git pull && bash build/build-iso.sh; echo BUILD_DONE; exec bash'"
     ;;
   tailscale)
     ssh "root@${VPS_HOST}" 'tailscale status 2>&1 || true'

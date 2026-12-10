@@ -367,6 +367,7 @@ class CameraMotionSentry:
         self.stop_after_first = stop_after_first
         self.on_detect_callback = on_detect_callback
         self.armed = armed
+        self.manual_disarm = False
         self.require_lock = require_lock
         self.last_motion_pct = 0.0
         self.last_bbox: tuple[int, int, int, int] | None = None
@@ -543,6 +544,8 @@ class CameraMotionSentry:
                 if lock_engaged and not was_locked:
                     was_locked = True
                     locked_since_mono = now_m
+                    if not self.manual_disarm:
+                        self.armed = True
                 elif not lock_engaged:
                     was_locked = False
 
@@ -896,6 +899,7 @@ document.addEventListener('click', function (ev) {
   else if (a === 'lock') lockNow();
   else if (a === 'reconnect') reconnectStream();
 });
+let lastPhotosKey = '';
 async function pollStatus() {
   try {
     const r = await fetch('/api/status');
@@ -915,12 +919,16 @@ async function pollStatus() {
     document.getElementById('dot').style.background = (locked && armed) ? '#3FB950' : '#D4AF37';
     const box = document.getElementById('thumbs');
     if (d.recent_photos && d.recent_photos.length) {
-      box.innerHTML = d.recent_photos.map(p => `
-        <a href="/captures/${encodeURIComponent(p)}" target="_blank">
-          <img src="/captures/${encodeURIComponent(p)}" alt="Sentry capture ${escHtml(p)}" loading="lazy" />
-          <div>${escHtml(p.replace('sentry-', '').replace('.jpg', ''))}</div>
-        </a>
-      `).join('');
+      const photosKey = d.recent_photos.join('|');
+      if (photosKey !== lastPhotosKey) {
+        lastPhotosKey = photosKey;
+        box.innerHTML = d.recent_photos.map(p => `
+          <a href="/captures/${encodeURIComponent(p)}" target="_blank">
+            <img src="/captures/${encodeURIComponent(p)}" alt="Sentry capture ${escHtml(p)}" loading="lazy" />
+            <div>${escHtml(p.replace('sentry-', '').replace('.jpg', ''))}</div>
+          </a>
+        `).join('');
+      }
     }
   } catch (e) {}
 }
@@ -964,6 +972,12 @@ class TailscaleLiveSentryServer:
         self.port = port
         self._httpd = None
         self._thread: threading.Thread | None = None
+        self._servers = []
+        self._threads = []
+        self._bound_ips: set[str] = set()
+        self._bind_lock = threading.Lock()
+        self._stop_evt = threading.Event()
+        self._watch_thread: threading.Thread | None = None
 
     def start(self) -> bool:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1004,6 +1018,32 @@ class TailscaleLiveSentryServer:
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
+
+            def do_HEAD(self):
+                if not self._check_access():
+                    return
+                parsed = urllib.parse.urlparse(self.path)
+                path = parsed.path
+                if path in ("/", "/index.html"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                if path in ("/health", "/api/status"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                if path == "/frame.jpg":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                self.send_response(404)
+                self.end_headers()
 
             def do_GET(self):
                 global _LAST_STREAM_VIEWER_MONO
@@ -1052,7 +1092,7 @@ class TailscaleLiveSentryServer:
                     self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
                     self.end_headers()
                     try:
-                        while True:
+                        while not parent._stop_evt.is_set():
                             _LAST_STREAM_VIEWER_MONO = time.monotonic()
                             with _ACTIVE_CAM_LOCK:
                                 jpg = _ACTIVE_HUD_JPEG
@@ -1082,6 +1122,21 @@ class TailscaleLiveSentryServer:
                     self.end_headers()
                     return
 
+                if path == "/health":
+                    with parent._bind_lock:
+                        bound = sorted(parent._bound_ips)
+                    self._send_json(
+                        {
+                            "ok": True,
+                            "service": "zoth-sentry-live",
+                            "armed": parent.cam_sentry.armed,
+                            "screen_locked": is_session_locked(),
+                            "bound_ips": bound,
+                            "live_url": get_live_view_url(),
+                        }
+                    )
+                    return
+
                 if path == "/api/status":
                     photos = []
                     if SENTRY_DIR.is_dir():
@@ -1093,6 +1148,8 @@ class TailscaleLiveSentryServer:
                                 reverse=True,
                             )[:8]
                         ]
+                    with parent._bind_lock:
+                        bound = sorted(parent._bound_ips)
                     self._send_json(
                         {
                             "ok": True,
@@ -1101,6 +1158,7 @@ class TailscaleLiveSentryServer:
                             "triggered_count": parent.cam_sentry.triggered_count,
                             "screen_locked": is_session_locked(),
                             "lock_engaged": parent.cam_sentry.is_lock_engaged(),
+                            "bound_ips": bound,
                             "live_url": get_live_view_url(),
                             "recent_photos": photos,
                         }
@@ -1118,6 +1176,7 @@ class TailscaleLiveSentryServer:
                 qs = urllib.parse.parse_qs(parsed.query)
 
                 if path in ("/api/toggle-arm", "/api/arm", "/api/disarm"):
+                    source = qs.get("source", [""])[0]
                     if path == "/api/arm":
                         parent.cam_sentry.armed = True
                     elif path == "/api/disarm":
@@ -1126,7 +1185,11 @@ class TailscaleLiveSentryServer:
                         parent.cam_sentry.armed = qs["arm"][0] in ("1", "true", "yes")
                     else:
                         parent.cam_sentry.armed = not parent.cam_sentry.armed
-                    sentry_log_event("remote_arm_toggle", armed=parent.cam_sentry.armed, client=self.client_address[0])
+                    if parent.cam_sentry.armed:
+                        parent.cam_sentry.manual_disarm = False
+                    elif source != "unlock":
+                        parent.cam_sentry.manual_disarm = True
+                    sentry_log_event("remote_arm_toggle", armed=parent.cam_sentry.armed, client=self.client_address[0], source=source or "manual")
                     self._send_json({"ok": True, "armed": parent.cam_sentry.armed})
                     return
 
@@ -1175,27 +1238,47 @@ class TailscaleLiveSentryServer:
 
         class _ReuseThreadingServer(ThreadingHTTPServer):
             allow_reuse_address = True
+            daemon_threads = True
 
+        self._stop_evt.clear()
         self._servers = []
         self._threads = []
-        ts_ip = get_tailscale_ip()
-        bind_ips = ["127.0.0.1"]
-        if ts_ip and ts_ip != "127.0.0.1" and ts_ip not in bind_ips:
-            bind_ips.append(ts_ip)
+        self._bound_ips = set()
 
-        for bip in bind_ips:
-            try:
-                srv = _ReuseThreadingServer((bip, self.port), _Handler)
-                t = threading.Thread(target=srv.serve_forever, daemon=True)
-                t.start()
-                self._servers.append(srv)
-                self._threads.append(t)
-            except OSError:
-                pass
+        def _try_bind(bip: str) -> bool:
+            with self._bind_lock:
+                if bip in self._bound_ips:
+                    return True
+                try:
+                    srv = _ReuseThreadingServer((bip, self.port), _Handler)
+                    t = threading.Thread(target=srv.serve_forever, daemon=True)
+                    t.start()
+                    self._servers.append(srv)
+                    self._threads.append(t)
+                    self._bound_ips.add(bip)
+                    return True
+                except OSError:
+                    return False
+
+        _try_bind("127.0.0.1")
+        ts_ip = get_tailscale_ip()
+        if ts_ip and ts_ip != "127.0.0.1":
+            _try_bind(ts_ip)
+
+        def _watch_tailscale() -> None:
+            while not self._stop_evt.wait(5.0):
+                cur_ts = get_tailscale_ip()
+                if cur_ts and cur_ts != "127.0.0.1":
+                    if cur_ts not in self._bound_ips and _try_bind(cur_ts):
+                        print(f"  [TAILSCALE LIVE BOUND] http://{cur_ts}:{self.port}", flush=True)
+
+        self._watch_thread = threading.Thread(target=_watch_tailscale, daemon=True)
+        self._watch_thread.start()
 
         return len(self._servers) > 0
 
     def stop(self) -> None:
+        self._stop_evt.set()
         for srv in getattr(self, "_servers", []):
             try:
                 srv.shutdown()
@@ -1352,7 +1435,7 @@ def disarm_background_sentry() -> bool:
     try:
         import urllib.request
         req = urllib.request.Request(
-            f"http://127.0.0.1:{SENTRY_LIVE_PORT}/api/toggle-arm?arm=0",
+            f"http://127.0.0.1:{SENTRY_LIVE_PORT}/api/toggle-arm?arm=0&source=unlock",
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=0.8) as resp:

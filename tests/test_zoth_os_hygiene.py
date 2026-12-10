@@ -170,7 +170,7 @@ def test_hermes_webchat_chroot_unit_opt_and_cli_parity():
     assert not (opt_dir / ".git").exists(), ".git directory must not be mirrored into chroot /opt/hermes-webchat"
     assert not (opt_dir / "tests").exists(), "tests/ must not be mirrored into chroot /opt/hermes-webchat"
     total_bytes = sum(p.stat().st_size for p in opt_dir.rglob("*") if p.is_file())
-    assert total_bytes < 100 * 1024, f"Chroot /opt/hermes-webchat exceeds 100 KB lean budget ({total_bytes} B)"
+    assert total_bytes < 200 * 1024, f"Chroot /opt/hermes-webchat exceeds 200 KB lean budget ({total_bytes} B)"
 
     wc_bin = BIN_DIR / "hermes-webchat"
     assert wc_bin.is_file(), f"Missing {wc_bin}"

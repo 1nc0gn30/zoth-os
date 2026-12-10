@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Zoth AutoBot — Context-Window Autonomous Bot Governor CLI (v1.0.0)
+REPO_DIR=""
+for candidate in \
+  "$HOME/NullAITech/zoth-autobot" \
+  "/opt/zoth-autobot"
+do
+  if [[ -f "$candidate/server.py" ]]; then
+    REPO_DIR="$candidate"
+    break
+  fi
+done
+
+PY_BIN="python3"
+if [[ -x "/opt/zothos-ai-env/bin/python3" ]]; then
+  PY_BIN="/opt/zothos-ai-env/bin/python3"
+fi
+
+PORT="${ZOTH_AUTOBOT_PORT:-8192}"
+HOST="${ZOTH_AUTOBOT_HOST:-127.0.0.1}"
+URL="http://${HOST}:${PORT}"
+
+open_browser() {
+  if command -v zoth-chrome >/dev/null 2>&1; then
+    nohup zoth-chrome "$URL" >/dev/null 2>&1 &
+  elif command -v xdg-open >/dev/null 2>&1; then
+    nohup xdg-open "$URL" >/dev/null 2>&1 &
+  else
+    echo "Open $URL in your browser"
+  fi
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+  open)
+    if ! curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
+      if [[ -n "$REPO_DIR" ]]; then
+        nohup "$PY_BIN" "$REPO_DIR/server.py" --host "$HOST" --port "$PORT" >/dev/null 2>&1 &
+        for _ in $(seq 1 25); do
+          if curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
+            break
+          fi
+          sleep 0.2
+        done
+      fi
+    fi
+    open_browser
+    ;;
+  serve|start)
+    shift || true
+    exec "$PY_BIN" "$REPO_DIR/server.py" --host "$HOST" --port "$PORT" "$@"
+    ;;
+  status|--json)
+    curl -fsS "${URL}/health" && echo
+    ;;
+  scan|sessions)
+    curl -fsS "${URL}/api/sessions?refresh=1" && echo
+    ;;
+  overview)
+    curl -fsS "${URL}/api/overview?refresh=1" && echo
+    ;;
+  calibration|prove)
+    curl -fsS "${URL}/api/calibration" && echo
+    ;;
+  bots)
+    curl -fsS "${URL}/api/bots" && echo
+    ;;
+  policy)
+    shift || true
+    if [[ -n "${1:-}" ]]; then
+      curl -fsS -X POST -H "Content-Type: application/json" -d "{\"mode\":\"$1\"}" "${URL}/api/policy" && echo
+    else
+      curl -fsS "${URL}/api/policy" && echo
+    fi
+    ;;
+  forge)
+    shift || true
+    sid="${1:-}"
+    if [[ -z "$sid" ]]; then
+      echo "Usage: zoth-autobot forge <session_id>" >&2
+      exit 1
+    fi
+    curl -fsS -X POST -H "Content-Type: application/json" -d "{\"session_id\":\"${sid}\"}" "${URL}/api/forge" && echo
+    ;;
+  ledger)
+    curl -fsS "${URL}/api/ledger" && echo
+    ;;
+  --help|-h|help)
+    cat <<EOF
+zoth-autobot — Context-Window Autonomous Bot Governor CLI (v1.0.0, :${PORT})
+
+Usage:
+  zoth-autobot open                         Start daemon if needed and open Control Surface
+  zoth-autobot serve [--host H] [--port P]  Run governor daemon in foreground
+  zoth-autobot status | --json              Query /health JSON
+  zoth-autobot scan | sessions              Scan & evaluate live AGY + Hermes context windows
+  zoth-autobot overview                     Full telemetry, sessions, bots, policy & ledger JSON
+  zoth-autobot calibration | prove          Run 5-scenario over-bot/under-bot proof suite
+  zoth-autobot bots                         List unified bots (local + Zoth Bot OS :8190)
+  zoth-autobot policy [copilot|autonomous|observe]  Inspect or switch governor operating mode
+  zoth-autobot forge <session_id>           Forge or evolve a bot from a live monitored session
+  zoth-autobot ledger                       Inspect adaptive decision audit ledger
+EOF
+    ;;
+  *)
+    exec "$PY_BIN" "$REPO_DIR/server.py" "$@"
+    ;;
+esac

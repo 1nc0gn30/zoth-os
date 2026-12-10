@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Zoth Bot OS — Chroot CLI & Desktop Wrapper
+# Zoth Bot OS — Unified CLI & Desktop Wrapper (v2.1.0)
 REPO_DIR=""
 for candidate in \
-  "/opt/zoth-bot-os" \
-  "$HOME/NullAITech/zoth-bot-os"
+  "$HOME/NullAITech/zoth-bot-os" \
+  "/opt/zoth-bot-os"
 do
   if [[ -f "$candidate/server.py" ]]; then
     REPO_DIR="$candidate"
@@ -21,6 +21,7 @@ fi
 PORT="${ZOTH_BOT_PORT:-8190}"
 HOST="${ZOTH_BOT_HOST:-127.0.0.1}"
 URL="http://${HOST}:${PORT}"
+TAILSCALE_URL="${ZOTH_BOT_TAILSCALE_URL:-https://zothos.tailb0828c.ts.net:${PORT}}"
 
 open_browser() {
   if command -v zoth-chrome >/dev/null 2>&1; then
@@ -32,7 +33,7 @@ open_browser() {
   fi
 }
 
-cmd="${1:-open}"
+cmd="${1:-help}"
 case "$cmd" in
   open)
     if ! curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
@@ -51,13 +52,16 @@ case "$cmd" in
   serve|start)
     shift || true
     if [[ -z "$REPO_DIR" ]]; then
-      echo "zoth-bot-os: server.py not found in /opt/zoth-bot-os or \$HOME/NullAITech/zoth-bot-os" >&2
+      echo "zoth-bot-os: server.py not found" >&2
       exit 1
     fi
     exec "$PY_BIN" "$REPO_DIR/server.py" --host "$HOST" --port "$PORT" "$@"
     ;;
-  status)
+  status|--json)
     curl -fsS "${URL}/health" && echo
+    ;;
+  version)
+    curl -fsS "${URL}/api/app/version" && echo
     ;;
   models)
     curl -fsS "${URL}/api/models" && echo
@@ -65,20 +69,51 @@ case "$cmd" in
   system)
     curl -fsS "${URL}/api/system/status" && echo
     ;;
+  threads)
+    shift || true
+    q="${1:-}"
+    if [[ -n "$q" ]]; then
+      curl -fsSG --data-urlencode "q=$q" "${URL}/api/threads" && echo
+    else
+      curl -fsS "${URL}/api/threads" && echo
+    fi
+    ;;
+  jobs)
+    curl -fsS "${URL}/api/chat/jobs" && echo
+    ;;
+  logs)
+    shift || true
+    unit="${1:-zoth-bot-os}"
+    lines="${2:-60}"
+    curl -fsSG --data-urlencode "unit=${unit}" --data-urlencode "lines=${lines}" "${URL}/api/system/logs" && echo
+    ;;
+  telemetry)
+    curl -fsS "${URL}/api/system/telemetry" && echo
+    ;;
+  rebuild-apk)
+    curl -fsS -X POST -H "Content-Type: application/json" -d '{"action":"rebuild-apk"}' "${URL}/api/app/update" && echo
+    ;;
   url)
-    echo "Local: $URL"
+    echo "Local:     ${URL}"
+    echo "Tailscale: ${TAILSCALE_URL}"
     ;;
   --help|-h|help)
     cat <<EOF
-zoth-bot-os — Zoth Bot OS Command Deck (:8190)
+zoth-bot-os — Zoth Bot OS Command Deck CLI (v2.1.0, :${PORT})
 
 Usage:
   zoth-bot-os open                          Start daemon if needed and open Command Deck
   zoth-bot-os serve [--host H] [--port P]   Run server in foreground
-  zoth-bot-os status                        Query /health JSON
+  zoth-bot-os status | --json               Query /health JSON
+  zoth-bot-os version                       Query /api/app/version (APK & OTA metadata)
   zoth-bot-os models                        Query /api/models JSON
   zoth-bot-os system                        Query /api/system/status JSON
-  zoth-bot-os url                           Print local URL
+  zoth-bot-os telemetry                     Query /api/system/telemetry & sparkline history JSON
+  zoth-bot-os threads [query]               List or search cross-device synced threads
+  zoth-bot-os jobs                          List active & recent host agent runs
+  zoth-bot-os logs [unit] [lines]           Tail live systemd journal for allowlisted daemon
+  zoth-bot-os rebuild-apk                   Build & publish latest Android APK via host
+  zoth-bot-os url                           Print local & Tailscale HTTPS URLs
 EOF
     ;;
   *)
