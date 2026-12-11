@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""
+zoth-test-fleet v1.0.0 — Unified Multi-Repo Test Runner, Quality Linter & Failure Trigger
+=========================================================================================
+Runs real test suites, workflow hygiene checks, test-flake anti-pattern linters,
+secret/PII scans, and web guardrails across one or all repositories in ~/NullAITech.
+
+When ANY check fails, writes a structured JSON incident ticket to:
+  ~/.local/state/zoth-test-healer/queue/<repo>-<timestamp>.json
+and (when --auto-heal or ZOTH_AUTO_HEAL=1 is set) automatically triggers `zoth-test-heal`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+WORKSPACE_ROOT = Path(os.environ.get("ZOTH_WORKSPACE", str(Path.home() / "NullAITech")))
+STATE_DIR = Path(os.environ.get("ZOTH_HEALER_STATE", str(Path.home() / ".local" / "state" / "zoth-test-healer")))
+QUEUE_DIR = STATE_DIR / "queue"
+
+SECRET_RE = re.compile(
+    r"(gh[pou]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"sk-(?:live|test|proj|ant-api03)-[A-Za-z0-9_\-]{16,}|"
+    r"AIza[0-9A-Za-z\-_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+    r"xox[baprs]-[0-9A-Za-z\-]{16,})"
+)
+
+SKIP_DEFAULT = {"colibri", "zoth-termux", "bolt.diy", "zoth-bolt", "zoth-studio-og"}
+
+
+def detect_repo_slug(repo: Path) -> str:
+    r = subprocess.run(["git", "remote", "get-url", "origin"], cwd=repo, capture_output=True, text=True)
+    if r.returncode != 0:
+        return repo.name
+    url = r.stdout.strip()
+    m = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", url)
+    return m.group(1) if m else repo.name
+
+
+def check_workflow_hygiene(repo: Path) -> list[str]:
+    issues: list[str] = []
+    wf_dir = repo / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return issues
+    try:
+        import yaml
+    except ImportError:
+        yaml = None
+    for wf in sorted(wf_dir.glob("*.y*ml")):
+        text = wf.read_text(encoding="utf-8", errors="replace")
+        rel = str(wf.relative_to(repo))
+        if re.search(r"^[ \t]*[\w-]+:[ \t]+-[ \t]+", text, re.M):
+            issues.append(f"yaml_inline_list:{rel}")
+        if yaml is not None:
+            try:
+                parsed = yaml.safe_load(text)
+                if not isinstance(parsed, dict):
+                    issues.append(f"yaml_not_mapping:{rel}")
+            except Exception as exc:
+                issues.append(f"yaml_syntax:{rel}:{str(exc)[:80]}")
+        if re.search(r'["\']3\.[89]["\']', text):
+            issues.append(f"eol_python_matrix:{rel}")
+    return issues
+
+
+def check_test_antipatterns(repo: Path) -> list[str]:
+    issues: list[str] = []
+    tests_dir = repo / "tests"
+    if not tests_dir.is_dir():
+        return issues
+    for tf in sorted(tests_dir.rglob("test_*.py")):
+        txt = tf.read_text(encoding="utf-8", errors="ignore")
+        rel = str(tf.relative_to(repo))
+        if "conn.request(" in txt and "BrokenPipeError" not in txt and ("1_048_576" in txt or "MAX_POST_BYTES" in txt or "MAX_BODY_BYTES" in txt or "413" in txt):
+            issues.append(f"unguarded_early_413:{rel}")
+        if re.search(r"Path\(['\"]/home/[a-zA-Z0-9._-]+/", txt):
+            issues.append(f"hardcoded_home_path:{rel}")
+    return issues
+
+
+def check_web_guardrails(repo: Path) -> list[str]:
+    issues: list[str] = []
+    if not (repo / "netlify.toml").is_file():
+        return issues
+    candidates = [repo / "public" / "index.html", repo / "index.html"]
+    html_file = next((c for c in candidates if c.is_file()), None)
+    if not html_file:
+        return issues
+    txt = html_file.read_text(encoding="utf-8", errors="ignore")
+    if len(txt) < 100:
+        return issues
+    low = txt.lower()
+    if "<style" in low and low.count("<style") != low.count("</style>"):
+        issues.append(f"unclosed_style_tag:{html_file.relative_to(repo)}")
+    if "viewport" not in low:
+        issues.append(f"missing_viewport:{html_file.relative_to(repo)}")
+    if "paywall-blur" in low or "unlock pro license" in low:
+        issues.append(f"paywall_remnant:{html_file.relative_to(repo)}")
+    return issues
+
+
+def check_secrets(repo: Path) -> list[str]:
+    issues: list[str] = []
+    r = subprocess.run(["git", "ls-files"], cwd=repo, capture_output=True, text=True)
+    if r.returncode != 0:
+        return issues
+    for rel in r.stdout.splitlines():
+        if any(rel.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm", ".glb", ".wav", ".ico", ".apk", ".woff2", ".pdf")):
+            continue
+        fp = repo / rel
+        if not fp.is_file() or fp.stat().st_size > 400_000:
+            continue
+        txt = fp.read_text(encoding="utf-8", errors="ignore")
+        if SECRET_RE.search(txt):
+            # Ignore test fixtures explicitly testing secret detection/redaction
+            if rel.startswith(("tests/", "test/", "scripts/test-")) or "redact" in rel or "example" in rel.lower():
+                continue
+            issues.append(f"secret_pattern:{rel}")
+    return issues
+
+
+def run_repo_tests(repo: Path, timeout: int = 90, include_heavy: bool = False) -> dict[str, Any]:
+    t0 = time.monotonic()
+    name = repo.name
+    slug = detect_repo_slug(repo)
+    checks: list[dict[str, Any]] = []
+
+    # 1. Pytest
+    tests_dir = repo / "tests"
+    py_tests = list(tests_dir.rglob("test_*.py")) + list(tests_dir.rglob("*_test.py")) if tests_dir.is_dir() else []
+    if py_tests:
+        venv_py = repo / ".venv" / "bin" / "pytest"
+        py_bin = str(venv_py) if venv_py.is_file() else (shutil.which("pytest") or "pytest")
+        ini = tests_dir / "pytest.ini"
+        if ini.is_file():
+            cmd = [sys.executable, "-m", "pytest", "-c", "tests/pytest.ini", "--rootdir", "tests", "tests", "-q", "--tb=short"]
+        else:
+            cmd = [py_bin, "-q", "--tb=short"]
+        env = dict(os.environ)
+        if (repo / "src").is_dir():
+            env["PYTHONPATH"] = f"{repo / 'src'}:{repo}" + (f":{env['PYTHONPATH']}" if env.get("PYTHONPATH") else "")
+        try:
+            r = subprocess.run(cmd, cwd=repo, env=env, capture_output=True, text=True, timeout=timeout)
+            checks.append({
+                "kind": "pytest",
+                "cmd": " ".join(cmd),
+                "rc": r.returncode,
+                "output": (r.stdout + "\n" + r.stderr).strip()[-3500:],
+            })
+        except subprocess.TimeoutExpired as exc:
+            checks.append({
+                "kind": "pytest",
+                "cmd": " ".join(cmd),
+                "rc": 124,
+                "output": f"TIMEOUT after {timeout}s\n{(exc.stdout or '')[-800:]}",
+            })
+
+    # 2. Node / npm test
+    pkg_json = repo / "package.json"
+    npm_cmd = ""
+    if pkg_json.is_file():
+        try:
+            npm_cmd = ((json.loads(pkg_json.read_text(encoding="utf-8")).get("scripts") or {}).get("test") or "").strip()
+        except Exception:
+            npm_cmd = ""
+    if npm_cmd and "no test specified" not in npm_cmd.lower() and "pytest" not in npm_cmd.lower():
+        if include_heavy or (name != "zoth-studio-v2" and "playwright" not in npm_cmd.lower()):
+            try:
+                r = subprocess.run(["npm", "test"], cwd=repo, capture_output=True, text=True, timeout=timeout)
+                checks.append({
+                    "kind": "npm_test",
+                    "cmd": "npm test",
+                    "rc": r.returncode,
+                    "output": (r.stdout + "\n" + r.stderr).strip()[-3500:],
+                })
+            except subprocess.TimeoutExpired:
+                checks.append({"kind": "npm_test", "cmd": "npm test", "rc": 124, "output": f"TIMEOUT after {timeout}s"})
+
+    # 3. Standalone node --test files if no npm test ran
+    if not any(c["kind"] == "npm_test" for c in checks):
+        js_files = []
+        for d in ("tests", "test"):
+            if (repo / d).is_dir():
+                js_files += sorted(str(f.relative_to(repo)) for f in (repo / d).glob("*.test.*js"))
+        if js_files:
+            cmd = ["node", "--test"] + js_files
+            try:
+                r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=timeout)
+                checks.append({
+                    "kind": "node_test",
+                    "cmd": " ".join(cmd),
+                    "rc": r.returncode,
+                    "output": (r.stdout + "\n" + r.stderr).strip()[-3500:],
+                })
+            except subprocess.TimeoutExpired:
+                checks.append({"kind": "node_test", "cmd": " ".join(cmd), "rc": 124, "output": f"TIMEOUT after {timeout}s"})
+
+    # 4. Shell syntax check on bin/*
+    bin_dir = repo / "bin"
+    if bin_dir.is_dir():
+        for bf in sorted(bin_dir.iterdir()):
+            if bf.is_file():
+                first = bf.read_text(encoding="utf-8", errors="ignore").splitlines()[:1]
+                if first and ("bash" in first[0] or "/sh" in first[0]):
+                    r = subprocess.run(["bash", "-n", str(bf)], capture_output=True, text=True)
+                    if r.returncode != 0:
+                        checks.append({"kind": "bash_syntax", "cmd": f"bash -n {bf.name}", "rc": r.returncode, "output": r.stderr.strip()})
+
+    # 5. Static hygiene checks
+    wf_issues = check_workflow_hygiene(repo)
+    ap_issues = check_test_antipatterns(repo)
+    web_issues = check_web_guardrails(repo)
+    sec_issues = check_secrets(repo)
+
+    failed_checks = [c for c in checks if c["rc"] != 0]
+    hygiene_failures = wf_issues + sec_issues + web_issues
+    status = "FAIL" if (failed_checks or hygiene_failures) else ("NO_TESTS" if not checks else "PASS")
+
+    result = {
+        "repo": name,
+        "slug": slug,
+        "path": str(repo),
+        "status": status,
+        "duration_s": round(time.monotonic() - t0, 2),
+        "checks": checks,
+        "workflow_issues": wf_issues,
+        "antipattern_warnings": ap_issues,
+        "web_issues": web_issues,
+        "secret_issues": sec_issues,
+        "timestamp": int(time.time()),
+    }
+
+    if status == "FAIL":
+        QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+        ticket = QUEUE_DIR / f"{name}-{int(time.time())}.json"
+        ticket.write_text(json.dumps(result, indent=2), encoding="utf-8")
+        result["ticket"] = str(ticket)
+    return result
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Zoth Sovereign Fleet Test Runner & Failure Trigger")
+    ap.add_argument("--repo", help="Single repo name or absolute path")
+    ap.add_argument("--all", action="store_true", help="Sweep all git repositories in workspace")
+    ap.add_argument("--workers", type=int, default=4, help="Parallel workers (default: 4)")
+    ap.add_argument("--timeout", type=int, default=90, help="Per-suite timeout in seconds (default: 90)")
+    ap.add_argument("--include-heavy", action="store_true", help="Include multi-minute Chromium/Playwright suites")
+    ap.add_argument("--auto-heal", action="store_true", help="Automatically trigger zoth-test-heal on any failure")
+    ap.add_argument("--json", action="store_true", help="Emit JSON summary")
+    args = ap.parse_args()
+
+    auto_heal = args.auto_heal or os.environ.get("ZOTH_AUTO_HEAL") == "1"
+
+    targets: list[Path] = []
+    if args.repo:
+        p = Path(args.repo)
+        if not p.is_absolute():
+            p = WORKSPACE_ROOT / args.repo
+        if not (p / ".git").exists():
+            sys.stderr.write(f"Not a git repo: {p}\n")
+            return 2
+        targets = [p]
+    elif args.all:
+        targets = [p for p in sorted(WORKSPACE_ROOT.iterdir()) if (p / ".git").exists() and p.name not in SKIP_DEFAULT]
+    else:
+        cwd = Path.cwd()
+        if (cwd / ".git").exists():
+            targets = [cwd]
+        else:
+            ap.print_help()
+            return 2
+
+    results: list[dict[str, Any]] = []
+    if len(targets) == 1:
+        results = [run_repo_tests(targets[0], timeout=args.timeout, include_heavy=args.include_heavy)]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+            futs = [ex.submit(run_repo_tests, p, args.timeout, args.include_heavy) for p in targets]
+            for fut in concurrent.futures.as_completed(futs):
+                results.append(fut.result())
+        results.sort(key=lambda x: x["repo"])
+
+    healed_runs: list[dict[str, Any]] = []
+    if auto_heal:
+        healer_bin = shutil.which("zoth-test-heal") or str(Path.home() / ".local" / "bin" / "zoth-test-heal")
+        for r in results:
+            if r["status"] == "FAIL" and r.get("ticket") and Path(healer_bin).is_file():
+                hr = subprocess.run([healer_bin, "--ticket", r["ticket"], "--json"], capture_output=True, text=True)
+                try:
+                    hdata = json.loads(hr.stdout)
+                except Exception:
+                    hdata = {"repo": r["repo"], "healed": False, "rc": hr.returncode, "raw": (hr.stdout + hr.stderr)[-400:]}
+                healed_runs.append(hdata)
+                if hdata.get("healed"):
+                    r["status"] = "HEALED"
+
+    passed = [r for r in results if r["status"] == "PASS"]
+    healed = [r for r in results if r["status"] == "HEALED"]
+    failed = [r for r in results if r["status"] == "FAIL"]
+    no_tests = [r for r in results if r["status"] == "NO_TESTS"]
+
+    payload = {
+        "total": len(results),
+        "pass": len(passed),
+        "healed": len(healed),
+        "fail": len(failed),
+        "no_tests": len(no_tests),
+        "failures": [{"repo": r["repo"], "ticket": r.get("ticket"), "checks": [{"kind": c["kind"], "rc": c["rc"]} for c in r["checks"] if c["rc"] != 0], "workflow_issues": r["workflow_issues"], "secret_issues": r["secret_issues"], "web_issues": r["web_issues"]} for r in failed],
+        "healed_runs": healed_runs,
+    }
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"=== ZOTH TEST FLEET ({len(results)} repos) ===")
+        print(f"  PASS: {len(passed)} | HEALED: {len(healed)} | FAIL: {len(failed)} | NO_TESTS: {len(no_tests)}")
+        for r in healed:
+            print(f"  [HEALED] {r['repo']} ({r['duration_s']}s)")
+        for r in failed:
+            kinds = ",".join(f"{c['kind']}={c['rc']}" for c in r["checks"] if c["rc"] != 0)
+            hyg = ",".join(r["workflow_issues"] + r["secret_issues"] + r["web_issues"])
+            print(f"  [FAIL]   {r['repo']} ({kinds or hyg}) -> ticket: {r.get('ticket')}")
+            print(f"           Trigger heal: zoth-test-heal --ticket {r.get('ticket')}")
+
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -18,6 +18,7 @@ Usage:
   zoth-vps telemetry      Print live Postgres/Redis host, API & tuning telemetry JSON
   zoth-vps backup [run]   Show verified 6-hour hot backup status (or trigger immediate hot backup)
   zoth-vps pr-audit       Run Track #11 Autonomous PR Auditor & Safe Auto-Merger (--dry-run supported)
+  zoth-vps ci-heal        Run Track #12 Autonomous CI Failure Trigger & Self-Healer (--dry-run / --repo supported)
   zoth-vps util <path>    Query isolated Sovereign Utility API (:4110), e.g.:
                             zoth-vps util "/api/util/site-audit?url=https://nullai.tech"
                             zoth-vps util "/api/util/dns-ssl?domain=api.coastalcurb.com"
@@ -176,6 +177,10 @@ PY'
     shift || true
     exec ssh "${VPS_USER}@${VPS_HOST}" "node --no-warnings ${VPS_HOME}/agents/pr-auditor.mjs $*"
     ;;
+  ci-heal)
+    shift || true
+    exec ssh "${VPS_USER}@${VPS_HOST}" "node --no-warnings ${VPS_HOME}/agents/ci-healer.mjs $*"
+    ;;
   util)
     ENDPOINT="${2:-/api/util/docs}"
     ssh "${VPS_USER}@${VPS_HOST}" "curl -sS 'http://127.0.0.1:4110${ENDPOINT}' && echo ''"
@@ -263,13 +268,17 @@ try:
     pr_m = cur.execute("SELECT COUNT(*) FROM pr_audits WHERE verdict=\"merged\"").fetchone()[0]
 except Exception:
     pr_m = 0
+try:
+    ci_h = cur.execute("SELECT COUNT(*) FROM ci_heals WHERE status IN (\"pr_opened\",\"merged\")").fetchone()[0]
+except Exception:
+    ci_h = 0
 prs = cur.execute("SELECT engine, target, pr_url FROM runs WHERE pr_url!=\"\" ORDER BY id DESC LIMIT 6").fetchall()
 sites = cur.execute("SELECT domain, status, latency_ms, ssl_days FROM site_health ORDER BY domain").fetchall()
 gpu_n = cur.execute("SELECT COUNT(*) FROM gpu_jobs WHERE status=\"done\"").fetchone()[0]
 gpu_u = cur.execute("SELECT COUNT(DISTINCT name) FROM gpu_jobs WHERE status=\"done\"").fetchone()[0]
 rm_done = cur.execute("SELECT COUNT(*) FROM readme_queue WHERE status=\"pr_opened\"").fetchone()[0]
 qa_done = cur.execute("SELECT COUNT(*) FROM qa_queue WHERE status=\"pr_opened\"").fetchone()[0]
-print(f"Fleet:  {pr_n} Opened · {pr_m} Auto-Merged (README {rm_done}/76 · QA {qa_done}/50) | {gpu_n} GPU Jobs ({gpu_u} unique PBR packs)")
+print(f"Fleet:  {pr_n} Opened · {pr_m} Auto-Merged · {ci_h} CI Healed (README {rm_done}/76 · QA {qa_done}/50) | {gpu_n} GPU Jobs ({gpu_u} unique PBR packs)")
 print(f"Sites:  {sum(1 for s in sites if s[1]==200)}/{len(sites)} HTTP 200")
 for d, st, ms, ssl in sites:
     print(f"  - {d:22s} HTTP {st}  {ms:4d}ms  SSL {ssl:2d}d")

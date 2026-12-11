@@ -17,7 +17,37 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+
+def _emit_failure_ticket(repo: Path, kind: str, cmd: list[str], rc: int, output: str) -> Path:
+    qdir = Path(os.environ.get("ZOTH_HEALER_STATE", str(Path.home() / ".local" / "state" / "zoth-test-healer"))) / "queue"
+    qdir.mkdir(parents=True, exist_ok=True)
+    ticket = qdir / f"{repo.name}-{int(time.time())}.json"
+    ticket.write_text(json.dumps({
+        "repo": repo.name,
+        "path": str(repo),
+        "status": "FAIL",
+        "checks": [{"kind": kind, "cmd": " ".join(cmd), "rc": rc, "output": output[-3500:]}],
+        "workflow_issues": [],
+        "web_issues": [],
+        "timestamp": int(time.time()),
+    }, indent=2), encoding="utf-8")
+    return ticket
+
+
+def _trigger_heal_if_enabled(repo: Path, kind: str, cmd: list[str], rc: int, output: str) -> None:
+    ticket = _emit_failure_ticket(repo, kind, cmd, rc, output)
+    info(f"Failure ticket queued: {ticket}")
+    healer = shutil.which("zoth-test-heal") or str(Path.home() / ".local" / "bin" / "zoth-test-heal")
+    if os.environ.get("ZOTH_AUTO_HEAL") == "1" and Path(healer).is_file():
+        info(f"ZOTH_AUTO_HEAL=1 active — triggering {healer} ...")
+        hr = subprocess.run([healer, "--ticket", str(ticket)], cwd=str(repo))
+        if hr.returncode == 0:
+            info("zoth-test-heal resolved the failure! Re-run git push after reviewing git diff.")
+    else:
+        info(f"Auto-fix trigger: zoth-test-heal --ticket {ticket}")
 
 
 def fail(msg: str) -> None:
@@ -101,13 +131,21 @@ def check_tests(repo: Path) -> None:
                     fail("npm run test:registry failed!")
             else:
                 info(f"Running npm test ({test_cmd}) ...")
-                res = subprocess.run(["npm", "test"], cwd=str(repo))
+                res = subprocess.run(["npm", "test"], cwd=str(repo), capture_output=True, text=True)
+                if res.stdout:
+                    sys.stdout.write(res.stdout)
+                if res.stderr:
+                    sys.stderr.write(res.stderr)
                 if res.returncode != 0:
+                    _trigger_heal_if_enabled(repo, "npm_test", ["npm", "test"], res.returncode, (res.stdout or "") + "\n" + (res.stderr or ""))
                     fail("npm test failed!")
 
     tests_dir = repo / "tests"
-    has_py = (repo / "pyproject.toml").is_file() or (repo / "setup.py").is_file() or (repo / "pytest.ini").is_file()
-    if tests_dir.is_dir() and has_py and shutil.which("pytest"):
+    tests_ini = tests_dir / "pytest.ini"
+    has_py = (repo / "pyproject.toml").is_file() or (repo / "setup.py").is_file() or (repo / "pytest.ini").is_file() or tests_ini.is_file()
+    venv_pytest = repo / ".venv" / "bin" / "pytest"
+    pytest_bin = str(venv_pytest) if venv_pytest.is_file() else shutil.which("pytest")
+    if tests_dir.is_dir() and has_py and pytest_bin:
         py_tests = list(tests_dir.rglob("test_*.py")) + list(tests_dir.rglob("*_test.py"))
         if py_tests:
             info(f"Running pytest ({len(py_tests)} test files) ...")
@@ -117,8 +155,14 @@ def check_tests(repo: Path) -> None:
                 env["PYTHONPATH"] = f"{src_dir}:{repo}" + (f":{env['PYTHONPATH']}" if env.get("PYTHONPATH") else "")
             else:
                 env["PYTHONPATH"] = str(repo) + (f":{env['PYTHONPATH']}" if env.get("PYTHONPATH") else "")
-            res = subprocess.run(["pytest", "-q", "tests"], cwd=str(repo), env=env)
+            cmd = [pytest_bin, "-c", "tests/pytest.ini", "--rootdir", "tests", "tests", "-q"] if tests_ini.is_file() else [pytest_bin, "-q", "tests"]
+            res = subprocess.run(cmd, cwd=str(repo), env=env, capture_output=True, text=True)
+            if res.stdout:
+                sys.stdout.write(res.stdout)
+            if res.stderr:
+                sys.stderr.write(res.stderr)
             if res.returncode != 0:
+                _trigger_heal_if_enabled(repo, "pytest", cmd, res.returncode, (res.stdout or "") + "\n" + (res.stderr or ""))
                 fail("pytest test suite failed!")
 
 
