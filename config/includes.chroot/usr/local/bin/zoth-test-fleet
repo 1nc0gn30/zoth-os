@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
-zoth-test-fleet v1.0.0 — Unified Multi-Repo Test Runner, Quality Linter & Failure Trigger
-=========================================================================================
-Runs real test suites, workflow hygiene checks, test-flake anti-pattern linters,
-secret/PII scans, and web guardrails across one or all repositories in ~/NullAITech.
+zoth-test-fleet v2.0.0 — Multi-Ecosystem Fleet Test Runner, CI Sweeper & Failure Trigger
+========================================================================================
+Runs real test suites (Python/pytest, Node/npm/node --test, Go, Rust, Shell), workflow
+YAML/EOL/action hygiene checks, multi-ecosystem anti-pattern linters, secret/PII scans,
+and web guardrails across local repositories OR live GitHub Actions CI across all
+1nc0gn30 + NullAITech repositories (--github).
 
-When ANY check fails, writes a structured JSON incident ticket to:
+When ANY check fails (unless --no-ticket), writes a structured JSON incident ticket to:
   ~/.local/state/zoth-test-healer/queue/<repo>-<timestamp>.json
-and (when --auto-heal or ZOTH_AUTO_HEAL=1 is set) automatically triggers `zoth-test-heal`.
+and (when --auto-heal or ZOTH_AUTO_HEAL=1 is set) triggers `zoth-test-heal` in parallel.
 """
 
 from __future__ import annotations
@@ -21,9 +23,11 @@ import shutil
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
+VERSION = "2.0.0"
 WORKSPACE_ROOT = Path(os.environ.get("ZOTH_WORKSPACE", str(Path.home() / "NullAITech")))
 STATE_DIR = Path(os.environ.get("ZOTH_HEALER_STATE", str(Path.home() / ".local" / "state" / "zoth-test-healer")))
 QUEUE_DIR = STATE_DIR / "queue"
@@ -31,8 +35,15 @@ QUEUE_DIR = STATE_DIR / "queue"
 SECRET_RE = re.compile(
     r"(gh[pou]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
     r"sk-(?:live|test|proj|ant-api03)-[A-Za-z0-9_\-]{16,}|"
+    r"sk_(?:live|test)_[A-Za-z0-9]{16,}|"
+    r"AKIA[0-9A-Z]{16}|re_[A-Za-z0-9]{20,}|"
     r"AIza[0-9A-Za-z\-_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
     r"xox[baprs]-[0-9A-Za-z\-]{16,})"
+)
+
+DEPRECATED_ACTIONS_RE = re.compile(
+    r"uses:\s*(actions/checkout@v[123]|actions/setup-python@v[1234]|"
+    r"actions/setup-node@v[123]|actions/upload-artifact@v[123]|actions/cache@v[123])\b"
 )
 
 SKIP_DEFAULT = {"colibri", "zoth-termux", "bolt.diy", "zoth-bolt", "zoth-studio-og"}
@@ -47,11 +58,33 @@ def detect_repo_slug(repo: Path) -> str:
     return m.group(1) if m else repo.name
 
 
-def check_workflow_hygiene(repo: Path) -> list[str]:
+def detect_ecosystems(repo: Path) -> list[str]:
+    ecos: list[str] = []
+    if (repo / "pyproject.toml").is_file() or (repo / "setup.py").is_file() or (repo / "requirements.txt").is_file() or (
+        (repo / "tests").is_dir() and (any((repo / "tests").rglob("test_*.py")) or any((repo / "tests").rglob("*_test.py")))
+    ):
+        ecos.append("python")
+    if (repo / "package.json").is_file() or any((repo / d).is_dir() and any((repo / d).glob("*.test.*js")) for d in ("tests", "test")):
+        ecos.append("node")
+    if (repo / "tsconfig.json").is_file():
+        ecos.append("typescript")
+    if (repo / "go.mod").is_file():
+        ecos.append("go")
+    if (repo / "Cargo.toml").is_file():
+        ecos.append("rust")
+    if (repo / "netlify.toml").is_file():
+        ecos.append("web")
+    if (repo / "bin").is_dir():
+        ecos.append("shell")
+    return ecos or ["generic"]
+
+
+def check_workflow_hygiene(repo: Path) -> tuple[list[str], list[str]]:
     issues: list[str] = []
+    warnings: list[str] = []
     wf_dir = repo / ".github" / "workflows"
     if not wf_dir.is_dir():
-        return issues
+        return issues, warnings
     try:
         import yaml
     except ImportError:
@@ -70,22 +103,41 @@ def check_workflow_hygiene(repo: Path) -> list[str]:
                 issues.append(f"yaml_syntax:{rel}:{str(exc)[:80]}")
         if re.search(r'["\']3\.[89]["\']', text):
             issues.append(f"eol_python_matrix:{rel}")
-    return issues
+        if re.search(r"node-version\s*:\s*(?:\[[^\]]*\b(?:14|16|18)\b|['\"]?(?:14|16|18)(?:\.x)?['\"]?\s*$)", text, re.M):
+            issues.append(f"eol_node_matrix:{rel}")
+        for m in DEPRECATED_ACTIONS_RE.finditer(text):
+            warnings.append(f"deprecated_gh_action:{m.group(1)}:{rel}")
+    return issues, warnings
 
 
 def check_test_antipatterns(repo: Path) -> list[str]:
-    issues: list[str] = []
-    tests_dir = repo / "tests"
-    if not tests_dir.is_dir():
-        return issues
-    for tf in sorted(tests_dir.rglob("test_*.py")):
-        txt = tf.read_text(encoding="utf-8", errors="ignore")
-        rel = str(tf.relative_to(repo))
-        if "conn.request(" in txt and "BrokenPipeError" not in txt and ("1_048_576" in txt or "MAX_POST_BYTES" in txt or "MAX_BODY_BYTES" in txt or "413" in txt):
-            issues.append(f"unguarded_early_413:{rel}")
-        if re.search(r"Path\(['\"]/home/[a-zA-Z0-9._-]+/", txt):
-            issues.append(f"hardcoded_home_path:{rel}")
-    return issues
+    warnings: list[str] = []
+    for dname in ("tests", "test"):
+        tdir = repo / dname
+        if not tdir.is_dir():
+            continue
+        for tf in sorted(tdir.rglob("test_*.py")) + sorted(tdir.rglob("*_test.py")):
+            txt = tf.read_text(encoding="utf-8", errors="ignore")
+            rel = str(tf.relative_to(repo))
+            if "conn.request(" in txt and "BrokenPipeError" not in txt and any(
+                tok in txt for tok in ("1_048_576", "MAX_POST_BYTES", "MAX_BODY_BYTES", "413")
+            ):
+                warnings.append(f"unguarded_early_413:{rel}")
+            if re.search(r"Path\(['\"]/home/[a-zA-Z0-9._-]+/", txt):
+                warnings.append(f"hardcoded_home_path:{rel}")
+            if re.search(r"@pytest\.mark\.skip\b|@unittest\.skip\b", txt):
+                warnings.append(f"py_skipped_test:{rel}")
+
+        for jf in sorted(tdir.rglob("*.test.*js")) + sorted(tdir.rglob("*.spec.*js")):
+            txt = jf.read_text(encoding="utf-8", errors="ignore")
+            rel = str(jf.relative_to(repo))
+            if re.search(r"\.listen\(\s*(?:300\d|400\d|500\d|800\d|808\d|888\d|900\d)\b", txt):
+                warnings.append(f"js_hardcoded_port:{rel}")
+            if re.search(r"\b(?:test|it|describe)\.skip\s*\(", txt):
+                warnings.append(f"js_skipped_test:{rel}")
+            if re.search(r"['\"]/home/[a-zA-Z0-9._-]+/", txt):
+                warnings.append(f"hardcoded_home_path:{rel}")
+    return warnings
 
 
 def check_web_guardrails(repo: Path) -> list[str]:
@@ -114,30 +166,45 @@ def check_secrets(repo: Path) -> list[str]:
     r = subprocess.run(["git", "ls-files"], cwd=repo, capture_output=True, text=True)
     if r.returncode != 0:
         return issues
+    binary_exts = (
+        ".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm", ".glb", ".wav", ".ico",
+        ".apk", ".woff2", ".ttf", ".pdf", ".zip", ".gz", ".tar", ".so", ".dll",
+    )
     for rel in r.stdout.splitlines():
-        if any(rel.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm", ".glb", ".wav", ".ico", ".apk", ".woff2", ".pdf")):
+        if rel.lower().endswith(binary_exts):
             continue
         fp = repo / rel
         if not fp.is_file() or fp.stat().st_size > 400_000:
             continue
         txt = fp.read_text(encoding="utf-8", errors="ignore")
         if SECRET_RE.search(txt):
-            # Ignore test fixtures explicitly testing secret detection/redaction
             if rel.startswith(("tests/", "test/", "scripts/test-")) or "redact" in rel or "example" in rel.lower():
                 continue
             issues.append(f"secret_pattern:{rel}")
     return issues
 
 
-def run_repo_tests(repo: Path, timeout: int = 90, include_heavy: bool = False) -> dict[str, Any]:
+def run_repo_tests(
+    repo: Path,
+    timeout: int = 90,
+    include_heavy: bool = False,
+    typecheck: bool = False,
+    write_ticket: bool = True,
+    strict_warnings: bool = False,
+) -> dict[str, Any]:
     t0 = time.monotonic()
     name = repo.name
     slug = detect_repo_slug(repo)
+    ecosystems = detect_ecosystems(repo)
     checks: list[dict[str, Any]] = []
 
     # 1. Pytest
     tests_dir = repo / "tests"
-    py_tests = list(tests_dir.rglob("test_*.py")) + list(tests_dir.rglob("*_test.py")) if tests_dir.is_dir() else []
+    py_tests = (
+        list(tests_dir.rglob("test_*.py")) + list(tests_dir.rglob("*_test.py"))
+        if tests_dir.is_dir()
+        else []
+    )
     if py_tests:
         venv_py = repo / ".venv" / "bin" / "pytest"
         py_bin = str(venv_py) if venv_py.is_file() else (shutil.which("pytest") or "pytest")
@@ -188,7 +255,7 @@ def run_repo_tests(repo: Path, timeout: int = 90, include_heavy: bool = False) -
 
     # 3. Standalone node --test files if no npm test ran
     if not any(c["kind"] == "npm_test" for c in checks):
-        js_files = []
+        js_files: list[str] = []
         for d in ("tests", "test"):
             if (repo / d).is_dir():
                 js_files += sorted(str(f.relative_to(repo)) for f in (repo / d).glob("*.test.*js"))
@@ -205,7 +272,48 @@ def run_repo_tests(repo: Path, timeout: int = 90, include_heavy: bool = False) -
             except subprocess.TimeoutExpired:
                 checks.append({"kind": "node_test", "cmd": " ".join(cmd), "rc": 124, "output": f"TIMEOUT after {timeout}s"})
 
-    # 4. Shell syntax check on bin/*
+    # 4. Optional TypeScript check if tsconfig.json + local tsc installed
+    if typecheck and (repo / "tsconfig.json").is_file():
+        tsc_bin = repo / "node_modules" / ".bin" / "tsc"
+        if tsc_bin.is_file():
+            try:
+                r = subprocess.run([str(tsc_bin), "--noEmit"], cwd=repo, capture_output=True, text=True, timeout=timeout)
+                checks.append({
+                    "kind": "tsc",
+                    "cmd": "tsc --noEmit",
+                    "rc": r.returncode,
+                    "output": (r.stdout + "\n" + r.stderr).strip()[-3500:],
+                })
+            except subprocess.TimeoutExpired:
+                checks.append({"kind": "tsc", "cmd": "tsc --noEmit", "rc": 124, "output": f"TIMEOUT after {timeout}s"})
+
+    # 5. Go test
+    if (repo / "go.mod").is_file() and shutil.which("go") and any(repo.rglob("*_test.go")):
+        try:
+            r = subprocess.run(["go", "test", "./..."], cwd=repo, capture_output=True, text=True, timeout=timeout)
+            checks.append({
+                "kind": "go_test",
+                "cmd": "go test ./...",
+                "rc": r.returncode,
+                "output": (r.stdout + "\n" + r.stderr).strip()[-3500:],
+            })
+        except subprocess.TimeoutExpired:
+            checks.append({"kind": "go_test", "cmd": "go test ./...", "rc": 124, "output": f"TIMEOUT after {timeout}s"})
+
+    # 6. Rust cargo test (only if include_heavy or small repo with tests/)
+    if include_heavy and (repo / "Cargo.toml").is_file() and shutil.which("cargo"):
+        try:
+            r = subprocess.run(["cargo", "test", "--quiet"], cwd=repo, capture_output=True, text=True, timeout=max(timeout, 180))
+            checks.append({
+                "kind": "cargo_test",
+                "cmd": "cargo test --quiet",
+                "rc": r.returncode,
+                "output": (r.stdout + "\n" + r.stderr).strip()[-3500:],
+            })
+        except subprocess.TimeoutExpired:
+            checks.append({"kind": "cargo_test", "cmd": "cargo test --quiet", "rc": 124, "output": f"TIMEOUT after {timeout}s"})
+
+    # 7. Shell syntax check on bin/*
     bin_dir = repo / "bin"
     if bin_dir.is_dir():
         for bf in sorted(bin_dir.iterdir()):
@@ -215,32 +323,41 @@ def run_repo_tests(repo: Path, timeout: int = 90, include_heavy: bool = False) -
                     r = subprocess.run(["bash", "-n", str(bf)], capture_output=True, text=True)
                     if r.returncode != 0:
                         checks.append({"kind": "bash_syntax", "cmd": f"bash -n {bf.name}", "rc": r.returncode, "output": r.stderr.strip()})
+                elif first and "node" in first[0] and shutil.which("node"):
+                    r = subprocess.run(["node", "--check", str(bf)], capture_output=True, text=True)
+                    if r.returncode != 0:
+                        checks.append({"kind": "node_syntax", "cmd": f"node --check {bf.name}", "rc": r.returncode, "output": r.stderr.strip()})
 
-    # 5. Static hygiene checks
-    wf_issues = check_workflow_hygiene(repo)
-    ap_issues = check_test_antipatterns(repo)
+    # 8. Static hygiene checks
+    wf_issues, wf_warnings = check_workflow_hygiene(repo)
+    ap_warnings = check_test_antipatterns(repo)
     web_issues = check_web_guardrails(repo)
     sec_issues = check_secrets(repo)
 
     failed_checks = [c for c in checks if c["rc"] != 0]
     hygiene_failures = wf_issues + sec_issues + web_issues
+    if strict_warnings:
+        hygiene_failures += wf_warnings + ap_warnings
+
     status = "FAIL" if (failed_checks or hygiene_failures) else ("NO_TESTS" if not checks else "PASS")
 
     result = {
         "repo": name,
         "slug": slug,
         "path": str(repo),
+        "ecosystems": ecosystems,
         "status": status,
         "duration_s": round(time.monotonic() - t0, 2),
         "checks": checks,
         "workflow_issues": wf_issues,
-        "antipattern_warnings": ap_issues,
+        "workflow_warnings": wf_warnings,
+        "antipattern_warnings": ap_warnings,
         "web_issues": web_issues,
         "secret_issues": sec_issues,
         "timestamp": int(time.time()),
     }
 
-    if status == "FAIL":
+    if status == "FAIL" and write_ticket:
         QUEUE_DIR.mkdir(parents=True, exist_ok=True)
         ticket = QUEUE_DIR / f"{name}-{int(time.time())}.json"
         ticket.write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -248,18 +365,210 @@ def run_repo_tests(repo: Path, timeout: int = 90, include_heavy: bool = False) -
     return result
 
 
+def _gh_api_paged(endpoint: str) -> list[dict[str, Any]]:
+    r = subprocess.run(["gh", "api", "--paginate", endpoint], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        return []
+    txt = r.stdout.strip()
+    if not txt:
+        return []
+    out: list[dict[str, Any]] = []
+    dec = json.JSONDecoder()
+    idx = 0
+    while idx < len(txt):
+        while idx < len(txt) and txt[idx].isspace():
+            idx += 1
+        if idx >= len(txt):
+            break
+        obj, idx = dec.raw_decode(txt, idx)
+        if isinstance(obj, list):
+            out.extend(obj)
+    return out
+
+
+def run_github_ci_sweep(
+    owners: list[str],
+    workers: int = 12,
+    include_forks: bool = False,
+    write_ticket: bool = True,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    owner_set = set(owners)
+    endpoints = ["/user/repos?affiliation=owner,organization_member&per_page=100"]
+    for ow in owners:
+        if ow != "1nc0gn30":
+            endpoints.append(f"/orgs/{ow}/repos?per_page=100")
+
+    repos: list[tuple[str, str, bool]] = []
+    seen: set[str] = set()
+    for ep in endpoints:
+        for item in _gh_api_paged(ep):
+            slug = item.get("full_name") or ""
+            ow = (item.get("owner") or {}).get("login") or ""
+            if ow not in owner_set or not slug or slug in seen:
+                continue
+            if item.get("archived"):
+                continue
+            if item.get("fork") and not include_forks:
+                continue
+            seen.add(slug)
+            repos.append((slug, item.get("default_branch") or "main", bool(item.get("fork"))))
+
+    def probe_repo(entry: tuple[str, str, bool]) -> tuple[str, str, Any]:
+        slug, branch, is_fork = entry
+        r = subprocess.run(
+            ["gh", "api", f"/repos/{slug}/actions/runs?branch={branch}&per_page=10"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if r.returncode != 0:
+            return ("error", slug, r.stderr.strip()[:160])
+        try:
+            runs = (json.loads(r.stdout) or {}).get("workflow_runs") or []
+        except Exception as exc:
+            return ("error", slug, str(exc))
+        if not runs:
+            return ("no_ci", slug, None)
+        latest_by_wf: dict[Any, dict[str, Any]] = {}
+        for run in runs:
+            wid = run.get("workflow_id")
+            if wid not in latest_by_wf:
+                latest_by_wf[wid] = run
+        failing_wfs = []
+        running_wfs = []
+        for run in latest_by_wf.values():
+            st = run.get("status")
+            conc = run.get("conclusion")
+            if st in ("queued", "in_progress", "waiting"):
+                running_wfs.append({"workflow": run.get("name"), "run_id": run.get("id"), "status": st, "url": run.get("html_url")})
+            elif conc in ("failure", "timed_out", "startup_failure", "action_required"):
+                failing_wfs.append({
+                    "workflow": run.get("name"),
+                    "run_id": run.get("id"),
+                    "conclusion": conc,
+                    "head_sha": (run.get("head_sha") or "")[:12],
+                    "url": run.get("html_url"),
+                })
+        if failing_wfs:
+            return ("fail", slug, {"branch": branch, "fork": is_fork, "workflows": failing_wfs})
+        if running_wfs:
+            return ("running", slug, {"branch": branch, "fork": is_fork, "workflows": running_wfs})
+        return ("pass", slug, len(latest_by_wf))
+
+    counts = {"pass": 0, "fail": 0, "running": 0, "no_ci": 0, "error": 0}
+    failures: list[dict[str, Any]] = []
+    running_list: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        for kind, slug, info in ex.map(probe_repo, repos):
+            counts[kind] += 1
+            if kind == "fail":
+                rec = {"slug": slug, **info}
+                local_repo = WORKSPACE_ROOT / slug.split("/")[-1]
+                if write_ticket and (local_repo / ".git").exists():
+                    QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+                    tk = QUEUE_DIR / f"{local_repo.name}-gh-{int(time.time())}.json"
+                    tk.write_text(json.dumps({
+                        "repo": local_repo.name,
+                        "slug": slug,
+                        "path": str(local_repo),
+                        "source": "github_actions",
+                        "status": "FAIL",
+                        "checks": [{"kind": "github_actions", "cmd": f"gh run view {w['run_id']}", "rc": 1, "output": f"{w['workflow']} ({w['conclusion']}) {w['url']}"} for w in info["workflows"]],
+                        "workflow_issues": [],
+                        "web_issues": [],
+                        "timestamp": int(time.time()),
+                    }, indent=2), encoding="utf-8")
+                    rec["ticket"] = str(tk)
+                failures.append(rec)
+            elif kind == "running":
+                running_list.append({"slug": slug, **info})
+            elif kind == "error":
+                errors.append({"slug": slug, "error": info})
+
+    failures.sort(key=lambda x: x["slug"])
+    return {
+        "mode": "github_ci_sweep",
+        "version": VERSION,
+        "owners": owners,
+        "include_forks": include_forks,
+        "total_active_repos": len(repos),
+        "ci_enabled": counts["pass"] + counts["fail"] + counts["running"],
+        "pass": counts["pass"],
+        "fail": counts["fail"],
+        "running": counts["running"],
+        "no_ci": counts["no_ci"],
+        "errors": counts["error"],
+        "duration_s": round(time.monotonic() - t0, 2),
+        "failures": failures,
+        "running_workflows": running_list,
+        "api_errors": errors[:15],
+    }
+
+
+def is_recently_changed(repo: Path) -> bool:
+    r1 = subprocess.run(["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True)
+    if r1.returncode == 0 and r1.stdout.strip():
+        return True
+    r2 = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=repo, capture_output=True, text=True)
+    if r2.returncode == 0 and r2.stdout.strip().isdigit():
+        return (time.time() - int(r2.stdout.strip())) <= 86400
+    return False
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Zoth Sovereign Fleet Test Runner & Failure Trigger")
+    ap = argparse.ArgumentParser(description=f"Zoth Sovereign Fleet Test Runner & CI Sweeper (v{VERSION})")
     ap.add_argument("--repo", help="Single repo name or absolute path")
     ap.add_argument("--all", action="store_true", help="Sweep all git repositories in workspace")
-    ap.add_argument("--workers", type=int, default=4, help="Parallel workers (default: 4)")
+    ap.add_argument("--github", action="store_true", help="Sweep live GitHub Actions CI across portfolio accounts")
+    ap.add_argument("--owners", default="1nc0gn30,NullAITech", help="Comma-separated GitHub owners for --github (default: 1nc0gn30,NullAITech)")
+    ap.add_argument("--include-forks", action="store_true", help="Include forked mirrors during --github sweep")
+    ap.add_argument("--exclude", default="", help="Comma-separated local repo names to skip")
+    ap.add_argument("--only-changed", action="store_true", help="With --all, only test repos with uncommitted changes or commits in last 24h")
+    ap.add_argument("--ecosystem", default="", help="Comma-separated ecosystem filter (python,node,typescript,go,rust,web,shell)")
+    ap.add_argument("--workers", type=int, default=6, help="Parallel workers (default: 6)")
+    ap.add_argument("--heal-workers", type=int, default=2, help="Parallel auto-heal workers (default: 2)")
     ap.add_argument("--timeout", type=int, default=90, help="Per-suite timeout in seconds (default: 90)")
-    ap.add_argument("--include-heavy", action="store_true", help="Include multi-minute Chromium/Playwright suites")
+    ap.add_argument("--include-heavy", action="store_true", help="Include multi-minute Chromium/Playwright/Cargo suites")
+    ap.add_argument("--typecheck", action="store_true", help="Run tsc --noEmit when local TypeScript is installed")
+    ap.add_argument("--strict-warnings", action="store_true", help="Fail on workflow/anti-pattern warnings too")
+    ap.add_argument("--no-ticket", action="store_true", help="Do not write failure tickets to queue (read-only audit)")
     ap.add_argument("--auto-heal", action="store_true", help="Automatically trigger zoth-test-heal on any failure")
     ap.add_argument("--json", action="store_true", help="Emit JSON summary")
+    ap.add_argument("--version", action="version", version=f"zoth-test-fleet {VERSION}")
     args = ap.parse_args()
 
+    if args.github:
+        owners = [o.strip() for o in args.owners.split(",") if o.strip()]
+        payload = run_github_ci_sweep(
+            owners=owners,
+            workers=max(1, args.workers),
+            include_forks=args.include_forks,
+            write_ticket=not args.no_ticket,
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(f"=== GITHUB ACTIONS CI SWEEP ({payload['total_active_repos']} active repos · {payload['duration_s']}s) ===")
+            print(
+                f"  CI-ENABLED: {payload['ci_enabled']} | PASS: {payload['pass']} | "
+                f"FAIL: {payload['fail']} | RUNNING: {payload['running']} | NO_CI: {payload['no_ci']} | ERRORS: {payload['errors']}"
+            )
+            for f in payload["failures"]:
+                wfs = ", ".join(f"{w['workflow']}={w['conclusion']} ({w['head_sha']})" for w in f["workflows"])
+                print(f"  [FAIL] {f['slug']} -> {wfs}")
+                if f.get("ticket"):
+                    print(f"         ticket: {f['ticket']}")
+            for r in payload["running_workflows"]:
+                wfs = ", ".join(f"{w['workflow']}={w['status']}" for w in r["workflows"])
+                print(f"  [RUN]  {r['slug']} -> {wfs}")
+        return 0 if payload["fail"] == 0 and payload["errors"] == 0 else 1
+
     auto_heal = args.auto_heal or os.environ.get("ZOTH_AUTO_HEAL") == "1"
+    excludes = SKIP_DEFAULT | {e.strip() for e in args.exclude.split(",") if e.strip()}
+    eco_filter = {e.strip().lower() for e in args.ecosystem.split(",") if e.strip()}
 
     targets: list[Path] = []
     if args.repo:
@@ -271,7 +580,14 @@ def main() -> int:
             return 2
         targets = [p]
     elif args.all:
-        targets = [p for p in sorted(WORKSPACE_ROOT.iterdir()) if (p / ".git").exists() and p.name not in SKIP_DEFAULT]
+        targets = [
+            p for p in sorted(WORKSPACE_ROOT.iterdir())
+            if (p / ".git").exists() and p.name not in excludes
+        ]
+        if args.only_changed:
+            targets = [p for p in targets if is_recently_changed(p)]
+        if eco_filter:
+            targets = [p for p in targets if eco_filter.intersection(detect_ecosystems(p))]
     else:
         cwd = Path.cwd()
         if (cwd / ".git").exists():
@@ -280,57 +596,131 @@ def main() -> int:
             ap.print_help()
             return 2
 
+    t_fleet = time.monotonic()
     results: list[dict[str, Any]] = []
     if len(targets) == 1:
-        results = [run_repo_tests(targets[0], timeout=args.timeout, include_heavy=args.include_heavy)]
-    else:
+        results = [
+            run_repo_tests(
+                targets[0],
+                timeout=args.timeout,
+                include_heavy=args.include_heavy,
+                typecheck=args.typecheck,
+                write_ticket=not args.no_ticket,
+                strict_warnings=args.strict_warnings,
+            )
+        ]
+    elif targets:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-            futs = [ex.submit(run_repo_tests, p, args.timeout, args.include_heavy) for p in targets]
+            futs = [
+                ex.submit(
+                    run_repo_tests,
+                    p,
+                    args.timeout,
+                    args.include_heavy,
+                    args.typecheck,
+                    not args.no_ticket,
+                    args.strict_warnings,
+                )
+                for p in targets
+            ]
             for fut in concurrent.futures.as_completed(futs):
                 results.append(fut.result())
         results.sort(key=lambda x: x["repo"])
 
     healed_runs: list[dict[str, Any]] = []
-    if auto_heal:
+    if auto_heal and not args.no_ticket:
         healer_bin = shutil.which("zoth-test-heal") or str(Path.home() / ".local" / "bin" / "zoth-test-heal")
-        for r in results:
-            if r["status"] == "FAIL" and r.get("ticket") and Path(healer_bin).is_file():
-                hr = subprocess.run([healer_bin, "--ticket", r["ticket"], "--json"], capture_output=True, text=True)
-                try:
-                    hdata = json.loads(hr.stdout)
-                except Exception:
-                    hdata = {"repo": r["repo"], "healed": False, "rc": hr.returncode, "raw": (hr.stdout + hr.stderr)[-400:]}
-                healed_runs.append(hdata)
-                if hdata.get("healed"):
-                    r["status"] = "HEALED"
+        to_heal = [r for r in results if r["status"] == "FAIL" and r.get("ticket") and Path(healer_bin).is_file()]
+
+        def _heal_one(r: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+            hr = subprocess.run([healer_bin, "--ticket", r["ticket"], "--json"], capture_output=True, text=True)
+            try:
+                hdata = json.loads(hr.stdout)
+            except Exception:
+                hdata = {"repo": r["repo"], "healed": False, "rc": hr.returncode, "raw": (hr.stdout + hr.stderr)[-400:]}
+            return r, hdata
+
+        if len(to_heal) == 1:
+            r, hdata = _heal_one(to_heal[0])
+            healed_runs.append(hdata)
+            if hdata.get("healed"):
+                r["status"] = "HEALED"
+        elif to_heal:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.heal_workers)) as ex:
+                for r, hdata in ex.map(_heal_one, to_heal):
+                    healed_runs.append(hdata)
+                    if hdata.get("healed"):
+                        r["status"] = "HEALED"
 
     passed = [r for r in results if r["status"] == "PASS"]
     healed = [r for r in results if r["status"] == "HEALED"]
     failed = [r for r in results if r["status"] == "FAIL"]
     no_tests = [r for r in results if r["status"] == "NO_TESTS"]
 
+    eco_counts = Counter(e for r in results for e in r.get("ecosystems", []))
+    total_warnings = sum(len(r.get("antipattern_warnings", [])) + len(r.get("workflow_warnings", [])) for r in results)
+    slowest = sorted(
+        [{"repo": r["repo"], "duration_s": r["duration_s"], "status": r["status"]} for r in results],
+        key=lambda x: x["duration_s"],
+        reverse=True,
+    )[:5]
+
     payload = {
+        "version": VERSION,
         "total": len(results),
         "pass": len(passed),
         "healed": len(healed),
         "fail": len(failed),
         "no_tests": len(no_tests),
-        "failures": [{"repo": r["repo"], "ticket": r.get("ticket"), "checks": [{"kind": c["kind"], "rc": c["rc"]} for c in r["checks"] if c["rc"] != 0], "workflow_issues": r["workflow_issues"], "secret_issues": r["secret_issues"], "web_issues": r["web_issues"]} for r in failed],
+        "warnings_count": total_warnings,
+        "total_duration_s": round(time.monotonic() - t_fleet, 2),
+        "ecosystem_counts": dict(sorted(eco_counts.items())),
+        "slowest_repos": slowest,
+        "failures": [
+            {
+                "repo": r["repo"],
+                "ecosystems": r["ecosystems"],
+                "ticket": r.get("ticket"),
+                "checks": [{"kind": c["kind"], "rc": c["rc"]} for c in r["checks"] if c["rc"] != 0],
+                "workflow_issues": r["workflow_issues"],
+                "secret_issues": r["secret_issues"],
+                "web_issues": r["web_issues"],
+            }
+            for r in failed
+        ],
+        "warnings": [
+            {
+                "repo": r["repo"],
+                "workflow_warnings": r["workflow_warnings"],
+                "antipattern_warnings": r["antipattern_warnings"],
+            }
+            for r in results
+            if r["workflow_warnings"] or r["antipattern_warnings"]
+        ],
         "healed_runs": healed_runs,
     }
 
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
-        print(f"=== ZOTH TEST FLEET ({len(results)} repos) ===")
-        print(f"  PASS: {len(passed)} | HEALED: {len(healed)} | FAIL: {len(failed)} | NO_TESTS: {len(no_tests)}")
+        eco_str = ", ".join(f"{k}:{v}" for k, v in sorted(eco_counts.items()))
+        print(f"=== ZOTH TEST FLEET v{VERSION} ({len(results)} repos · {payload['total_duration_s']}s) ===")
+        print(f"  PASS: {len(passed)} | HEALED: {len(healed)} | FAIL: {len(failed)} | NO_TESTS: {len(no_tests)} | WARNINGS: {total_warnings}")
+        if eco_str:
+            print(f"  Ecosystems: {eco_str}")
         for r in healed:
             print(f"  [HEALED] {r['repo']} ({r['duration_s']}s)")
         for r in failed:
             kinds = ",".join(f"{c['kind']}={c['rc']}" for c in r["checks"] if c["rc"] != 0)
             hyg = ",".join(r["workflow_issues"] + r["secret_issues"] + r["web_issues"])
-            print(f"  [FAIL]   {r['repo']} ({kinds or hyg}) -> ticket: {r.get('ticket')}")
-            print(f"           Trigger heal: zoth-test-heal --ticket {r.get('ticket')}")
+            tinfo = f" -> ticket: {r.get('ticket')}" if r.get("ticket") else ""
+            print(f"  [FAIL]   {r['repo']} ({kinds or hyg}){tinfo}")
+            if r.get("ticket"):
+                print(f"           Trigger heal: zoth-test-heal --ticket {r.get('ticket')}")
+        if total_warnings and len(results) <= 10:
+            for w in payload["warnings"]:
+                items = w["workflow_warnings"] + w["antipattern_warnings"]
+                print(f"  [WARN]   {w['repo']}: {', '.join(items[:5])}")
 
     return 0 if not failed else 1
 

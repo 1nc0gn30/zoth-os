@@ -1,25 +1,31 @@
 #!/usr/bin/env python3
 """
-zoth-test-heal v1.0.0 — Automated Test Failure Trigger & Closed-Loop Self-Healing Engine
-========================================================================================
+zoth-test-heal v2.0.0 — Multi-Ecosystem Automated Test Failure Trigger & Self-Healer
+====================================================================================
 Triggered automatically by `zoth-test-fleet --auto-heal`, `zoth-ci-gate` (ZOTH_AUTO_HEAL=1),
-or manual CLI invocation (`zoth-test-heal --ticket <path>` / `--repo <path>`).
+or manual CLI invocation (`zoth-test-heal --ticket <path>` / `--repo <path>` / `--drain-queue`).
 
 Closed-Loop Pipeline:
-  1. Classify failure signatures from the test traceback / incident ticket.
-  2. Apply safe deterministic auto-healers (RFC 7230 early-413, Py3.10 f-string backslash,
-     Py3.10 ISO 'Z', ephemeral port 0 for EADDRINUSE, EOL Python 3.8/3.9 CI matrix,
-     missing CI deps, stale __pycache__, hardcoded /home/<user>/ paths).
-  3. If deterministic healers don't resolve it (and --allow-llm / ZOTH_HEAL_LLM=1 is set),
-     escalate to headless `agy` autonomous code repair bounded to failing files.
-  4. Verification Gate: re-run exact failing test suites + secret/PII scan.
-     If verification FAILS, revert uncommitted changes cleanly so no broken partial edit lands.
-  5. Persist structured JSON receipt in ~/.local/state/zoth-test-healer/history/.
+  1. Classify failure signatures across Python, Node/JS/ESM, Go, and GitHub Workflows.
+  2. Apply safe deterministic auto-healers (13 rules):
+     - Python: RFC 7230 early-413, Py3.10 ISO 'Z', Py3.10 f-string backslash, ephemeral port 0,
+       missing allowlisted CI test deps, hardcoded /home/ paths, stale __pycache__.
+     - Node/JS: missing npm deps (safe npm ci/install --ignore-scripts), ESM relative import
+       missing .js/.mjs extension, hardcoded JS test server EADDRINUSE port, EOL Node 16/18 matrix.
+     - Workflows: EOL Python 3.8/3.9 matrix, collapsed inline YAML list, deprecated GH Actions.
+  3. Optional headless `agy` LLM escalation (--allow-llm / ZOTH_HEAL_LLM=1) when deterministic
+     healers don't resolve the failure.
+  4. Mandatory Verification + Diff Safety Gate:
+     - Re-runs exact test suites (pytest / npm test / node --test / go test) + workflow YAML check.
+     - Blocks secrets, test-skip hacks (@pytest.mark.skip / .skip(), unittest.skip), and deleted tests.
+     - Cleanly reverts uncommitted changes if verification or safety gate fails.
+  5. Persists structured JSON receipt in ~/.local/state/zoth-test-healer/history/.
 """
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -30,9 +36,25 @@ import time
 from pathlib import Path
 from typing import Any
 
+VERSION = "2.0.0"
 STATE_DIR = Path(os.environ.get("ZOTH_HEALER_STATE", str(Path.home() / ".local" / "state" / "zoth-test-healer")))
 HISTORY_DIR = STATE_DIR / "history"
 QUEUE_DIR = STATE_DIR / "queue"
+
+SECRET_RE = re.compile(
+    r"(gh[pou]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"sk-(?:live|test|proj|ant-api03)-[A-Za-z0-9_\-]{16,}|"
+    r"sk_(?:live|test)_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|re_[A-Za-z0-9]{20,}|"
+    r"AIza[0-9A-Za-z\-_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)"
+)
+
+SKIP_HACK_RE = re.compile(r"(?:pytest\.mark\.skip|unittest\.skip|\b(?:test|it|describe)\.(?:skip|todo)\()")
+
+ALLOWLIST_PY_DEPS = {
+    "websockets", "tzdata", "pyyaml", "pytest", "pytest-cov", "pytest-asyncio",
+    "httpx", "aiohttp", "pillow", "openapi-spec-validator", "requests",
+}
+PY_IMPORT_TO_PKG = {"yaml": "pyyaml", "PIL": "pillow", "cv2": "opencv-python"}
 
 
 def run_cmd(cmd: list[str], cwd: Path, timeout: int = 90, env: dict[str, str] | None = None) -> tuple[int, str]:
@@ -45,12 +67,14 @@ def run_cmd(cmd: list[str], cwd: Path, timeout: int = 90, env: dict[str, str] | 
 
 def classify_failure(log: str) -> list[str]:
     sigs: list[str] = []
-    if "BrokenPipeError" in log or "ConnectionResetError" in log:
+    if "BrokenPipeError" in log or "ConnectionResetError" in log or "unguarded_early_413" in log:
         sigs.append("rfc7230_early_413")
     if "f-string expression part cannot include a backslash" in log:
         sigs.append("py310_fstring_backslash")
-    if "Address already in use" in log or "EADDRINUSE" in log:
+    if "Address already in use" in log or "EADDRINUSE" in log or "js_hardcoded_port" in log:
         sigs.append("ephemeral_port_eaddrinuse")
+        if "EADDRINUSE" in log or "listen" in log or "node" in log.lower() or "js_hardcoded_port" in log:
+            sigs.append("node_eaddrinuse")
     if "Stale __pycache__" in log:
         sigs.append("stale_pycache")
     if re.search(r"ModuleNotFoundError: No module named '([a-zA-Z0-9_\-]+)'", log):
@@ -59,14 +83,29 @@ def classify_failure(log: str) -> list[str]:
         sigs.append("py310_iso_z")
     if "EOL Python 3.8/3.9" in log or "eol_python_matrix" in log:
         sigs.append("eol_python_matrix")
-    if "hardcoded_home_path" in log or re.search(r"/home/[a-zA-Z0-9._-]+/", log):
+    if "eol_node_matrix" in log or re.search(r"Node\.js (?:16|18) actions are deprecated|Unsupported engine.*node", log, re.I):
+        sigs.append("eol_node_matrix")
+    if "yaml_inline_list" in log or "Malformed inline YAML sequence" in log:
+        sigs.append("yaml_inline_list")
+    if "deprecated_gh_action" in log or "Node.js 16 actions are deprecated" in log:
+        sigs.append("deprecated_gh_actions")
+    if "hardcoded_home_path" in log or re.search(r"FileNotFoundError:.*'/home/[a-zA-Z0-9._-]+/", log):
         sigs.append("hardcoded_home_path")
-    return sigs or ["unknown_failure"]
+    if (
+        re.search(r"ERR_MODULE_NOT_FOUND.*Cannot find module '([^']+)'", log)
+        or re.search(r"Cannot find module '(\.\.?/[^']+)'", log)
+        or re.search(r"Cannot find module '(/[^']+)' imported from", log)
+        or ("'test failed'" in log and ".mjs" in log)
+    ):
+        sigs.append("node_esm_extension")
+    if re.search(r"(?:Cannot find (?:module|package)|ERR_PACKAGE_PATH_NOT_EXPORTED) ['\"]([@a-zA-Z0-9][@a-zA-Z0-9_./-]*)['\"]", log) or "sh: 1: vitest: not found" in log or "sh: 1: jest: not found" in log:
+        sigs.append("node_missing_dep")
+    return list(dict.fromkeys(sigs)) or ["unknown_failure"]
 
 
-def heal_early_413(repo: Path) -> list[str]:
+def heal_early_413(repo: Path, dry_run: bool = False) -> list[str]:
     changed: list[str] = []
-    pat = re.compile(r'^([ \t]+)(conn\.request\([^\n]+\))$', re.M)
+    pat = re.compile(r"^([ \t]+)(conn\.request\([^\n]+\))$", re.M)
     tests_dir = repo / "tests"
     if not tests_dir.is_dir():
         return changed
@@ -74,92 +113,339 @@ def heal_early_413(repo: Path) -> list[str]:
         txt = tf.read_text(encoding="utf-8", errors="ignore")
         if "conn.request(" in txt and "BrokenPipeError, ConnectionResetError" not in txt:
             new_txt, cnt = pat.subn(
-                r'\1try:\n\1    \2\n\1except (BrokenPipeError, ConnectionResetError):\n\1    pass',
+                r"\1try:\n\1    \2\n\1except (BrokenPipeError, ConnectionResetError):\n\1    pass",
                 txt,
             )
             if cnt > 0:
-                tf.write_text(new_txt, encoding="utf-8")
+                if not dry_run:
+                    tf.write_text(new_txt, encoding="utf-8")
                 changed.append(f"rfc7230_early_413:{tf.relative_to(repo)}")
     return changed
 
 
-def heal_stale_pycache(repo: Path) -> list[str]:
+def heal_stale_pycache(repo: Path, dry_run: bool = False) -> list[str]:
     changed: list[str] = []
     for d in list(repo.rglob("__pycache__")):
         if ".git" not in d.parts and ".venv" not in d.parts and "node_modules" not in d.parts:
-            shutil.rmtree(d, ignore_errors=True)
+            if not dry_run:
+                shutil.rmtree(d, ignore_errors=True)
             changed.append(f"removed_pycache:{d.relative_to(repo)}")
     return changed
 
 
-def heal_eol_python_matrix(repo: Path) -> list[str]:
+def heal_eol_python_matrix(repo: Path, dry_run: bool = False) -> list[str]:
     changed: list[str] = []
     wf_dir = repo / ".github" / "workflows"
     if not wf_dir.is_dir():
         return changed
     for wf in sorted(wf_dir.glob("*.y*ml")):
         txt = wf.read_text(encoding="utf-8", errors="ignore")
-        new_txt = re.sub(r'["\']3\.8["\']\s*,\s*', '', txt)
-        new_txt = re.sub(r'["\']3\.9["\']\s*,\s*', '', new_txt)
-        new_txt = re.sub(r'^\s*-\s*os:[^\n]+\n\s*python-version:\s*["\']3\.[89]["\']\s*\n', '', new_txt, flags=re.M)
+        new_txt = re.sub(r'["\']3\.8["\']\s*,\s*', "", txt)
+        new_txt = re.sub(r'["\']3\.9["\']\s*,\s*', "", new_txt)
+        new_txt = re.sub(r',\s*["\']3\.[89]["\']', "", new_txt)
+        new_txt = re.sub(r"^\s*-\s*['\"]3\.[89]['\"]\s*\n", "", new_txt, flags=re.M)
+        new_txt = re.sub(r"^\s*-\s*os:[^\n]+\n\s*python-version:\s*[\"']3\.[89][\"']\s*\n", "", new_txt, flags=re.M)
         if new_txt != txt:
-            wf.write_text(new_txt, encoding="utf-8")
+            if not dry_run:
+                wf.write_text(new_txt, encoding="utf-8")
             changed.append(f"eol_python_matrix:{wf.relative_to(repo)}")
     return changed
 
 
-def heal_hardcoded_home_paths(repo: Path) -> list[str]:
+def heal_eol_node_matrix(repo: Path, dry_run: bool = False) -> list[str]:
     changed: list[str] = []
-    tests_dir = repo / "tests"
-    if not tests_dir.is_dir():
+    wf_dir = repo / ".github" / "workflows"
+    if not wf_dir.is_dir():
         return changed
-    pat = re.compile(r"Path\(['\"]/home/[a-zA-Z0-9._-]+/[^'\"]+['\"]\)")
-    for tf in sorted(tests_dir.rglob("test_*.py")):
-        txt = tf.read_text(encoding="utf-8", errors="ignore")
-        new_txt, cnt = pat.subn("Path(__file__).resolve().parent.parent", txt)
-        if cnt > 0:
-            tf.write_text(new_txt, encoding="utf-8")
-            changed.append(f"hardcoded_home_path:{tf.relative_to(repo)}")
+    for wf in sorted(wf_dir.glob("*.y*ml")):
+        txt = wf.read_text(encoding="utf-8", errors="ignore")
+        new_txt = re.sub(
+            r"(node-version\s*:\s*\[)([^\]]+)(\])",
+            lambda m: m.group(1) + re.sub(r'["\']?(?:14|16|18)(?:\.x)?["\']?', '"20"', m.group(2)) + m.group(3),
+            txt,
+        )
+        new_txt = re.sub(
+            r"(node-version\s*:\s*)['\"]?(?:14|16|18)(?:\.x)?['\"]?(\s*$)",
+            r'\g<1>"20"\2',
+            new_txt,
+            flags=re.M,
+        )
+        if new_txt != txt:
+            if not dry_run:
+                wf.write_text(new_txt, encoding="utf-8")
+            changed.append(f"eol_node_matrix:{wf.relative_to(repo)}")
     return changed
 
 
-def heal_ephemeral_port(repo: Path, log: str) -> list[str]:
+def heal_yaml_inline_list(repo: Path, dry_run: bool = False) -> list[str]:
+    changed: list[str] = []
+    wf_dir = repo / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return changed
+    pat = re.compile(r"^([ \t]*)([\w-]+):[ \t]+(-[ \t]+.+)$", re.M)
+    for wf in sorted(wf_dir.glob("*.y*ml")):
+        txt = wf.read_text(encoding="utf-8", errors="ignore")
+        new_txt, cnt = pat.subn(r"\1\2:\n\1  \3", txt)
+        if cnt > 0 and new_txt != txt:
+            if not dry_run:
+                wf.write_text(new_txt, encoding="utf-8")
+            changed.append(f"yaml_inline_list:{wf.relative_to(repo)}")
+    return changed
+
+
+def heal_deprecated_gh_actions(repo: Path, dry_run: bool = False) -> list[str]:
+    changed: list[str] = []
+    wf_dir = repo / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return changed
+    bumps = [
+        (r"actions/checkout@v[123]\b", "actions/checkout@v4"),
+        (r"actions/setup-python@v[1234]\b", "actions/setup-python@v5"),
+        (r"actions/setup-node@v[123]\b", "actions/setup-node@v4"),
+        (r"actions/upload-artifact@v[123]\b", "actions/upload-artifact@v4"),
+        (r"actions/cache@v[123]\b", "actions/cache@v4"),
+    ]
+    for wf in sorted(wf_dir.glob("*.y*ml")):
+        txt = wf.read_text(encoding="utf-8", errors="ignore")
+        new_txt = txt
+        for old_re, repl in bumps:
+            new_txt = re.sub(old_re, repl, new_txt)
+        if new_txt != txt:
+            if not dry_run:
+                wf.write_text(new_txt, encoding="utf-8")
+            changed.append(f"deprecated_gh_actions:{wf.relative_to(repo)}")
+    return changed
+
+
+def heal_hardcoded_home_paths(repo: Path, dry_run: bool = False) -> list[str]:
+    changed: list[str] = []
+    py_pat = re.compile(r"Path\(['\"]/home/[a-zA-Z0-9._-]+/[^'\"]+['\"]\)")
+    for dname in ("tests", "test"):
+        tdir = repo / dname
+        if not tdir.is_dir():
+            continue
+        for tf in sorted(tdir.rglob("test_*.py")) + sorted(tdir.rglob("*_test.py")):
+            txt = tf.read_text(encoding="utf-8", errors="ignore")
+            new_txt, cnt = py_pat.subn("Path(__file__).resolve().parent.parent", txt)
+            if cnt > 0:
+                if not dry_run:
+                    tf.write_text(new_txt, encoding="utf-8")
+                changed.append(f"hardcoded_home_path:{tf.relative_to(repo)}")
+    return changed
+
+
+def heal_ephemeral_port(repo: Path, log: str, dry_run: bool = False) -> list[str]:
     changed: list[str] = []
     tests_dir = repo / "tests"
     if not tests_dir.is_dir():
         return changed
-    # Patch `port=8197` / `GUARD_PORT = 182xx` patterns cleanly when bound in test fixtures
-    pat_fixture = re.compile(
-        r'(server\s*=\s*run_ui_server\(host="127\.0\.0\.1",\s*port=)(\d{4,5})(\))'
-    )
+    pat_fixture = re.compile(r'(server\s*=\s*run_ui_server\(host="127\.0\.0\.1",\s*port=)(\d{4,5})(\))')
     for tf in sorted(tests_dir.rglob("test_*.py")):
         txt = tf.read_text(encoding="utf-8", errors="ignore")
         m = pat_fixture.search(txt)
         if m:
             old_port = m.group(2)
-            new_txt = pat_fixture.sub(r'\g<1>0\g<3>\n    bound_port = server.server_address[1]', txt, count=1)
+            new_txt = pat_fixture.sub(r"\g<1>0\g<3>\n    bound_port = server.server_address[1]", txt, count=1)
             new_txt = new_txt.replace(f'yield ("127.0.0.1", {old_port})', 'yield ("127.0.0.1", bound_port)')
             new_txt = new_txt.replace(f'yield "http://127.0.0.1:{old_port}"', 'yield f"http://127.0.0.1:{bound_port}"')
             if new_txt != txt:
-                tf.write_text(new_txt, encoding="utf-8")
+                if not dry_run:
+                    tf.write_text(new_txt, encoding="utf-8")
                 changed.append(f"ephemeral_port:{tf.relative_to(repo)}")
     return changed
 
 
-def heal_py310_iso_z(repo: Path) -> list[str]:
+def heal_node_eaddrinuse(repo: Path, dry_run: bool = False) -> list[str]:
     changed: list[str] = []
-    pat = re.compile(r'datetime\.datetime\.fromisoformat\(str\(([a-zA-Z0-9_]+)\)\)')
-    src_dir = repo / "src"
-    if not src_dir.is_dir():
-        return changed
-    for pf in sorted(src_dir.rglob("*.py")):
-        txt = pf.read_text(encoding="utf-8", errors="ignore")
-        if "fromisoformat" in txt and '.replace("Z", "+00:00")' not in txt:
-            new_txt, cnt = pat.subn(r'datetime.datetime.fromisoformat(str(\1).strip().replace("Z", "+00:00"))', txt)
-            if cnt > 0:
-                pf.write_text(new_txt, encoding="utf-8")
-                changed.append(f"py310_iso_z:{pf.relative_to(repo)}")
+    pat_const = re.compile(r"\b(const|let)\s+(PORT|TEST_PORT)\s*=\s*(\d{4,5})\s*;")
+    for dname in ("tests", "test"):
+        tdir = repo / dname
+        if not tdir.is_dir():
+            continue
+        for jf in sorted(tdir.rglob("*.test.*js")):
+            txt = jf.read_text(encoding="utf-8", errors="ignore")
+            if ".listen(" in txt and "address().port" in txt:
+                new_txt, cnt = pat_const.subn(r"\1 \2 = 0;", txt, count=1)
+                if cnt > 0 and new_txt != txt:
+                    if not dry_run:
+                        jf.write_text(new_txt, encoding="utf-8")
+                    changed.append(f"node_eaddrinuse:{jf.relative_to(repo)}")
     return changed
+
+
+def heal_node_esm_extension(repo: Path, log: str, dry_run: bool = False) -> list[str]:
+    changed: list[str] = []
+    pkg_type_module = False
+    pkg_json = repo / "package.json"
+    if pkg_json.is_file():
+        try:
+            pkg_type_module = json.loads(pkg_json.read_text(encoding="utf-8")).get("type") == "module"
+        except Exception:
+            pass
+    import_re = re.compile(r"""((?:import|export)\s+[^;\n]*?\bfrom\s*|import\s*\(\s*)(['"])(\.\.?/[^'"]+)\2""")
+    js_files = [
+        p for p in repo.rglob("*")
+        if p.is_file()
+        and (p.suffix == ".mjs" or (pkg_type_module and p.suffix == ".js"))
+        and not any(seg in p.parts for seg in (".git", "node_modules", "dist", ".venv"))
+    ]
+    for jf in sorted(js_files):
+        txt = jf.read_text(encoding="utf-8", errors="ignore")
+
+        def _repl(m: re.Match[str]) -> str:
+            prefix, quote, spec = m.group(1), m.group(2), m.group(3)
+            if spec.endswith((".js", ".mjs", ".cjs", ".json", ".node")):
+                return m.group(0)
+            for ext in (".mjs", ".js"):
+                if (jf.parent / f"{spec}{ext}").resolve().is_file():
+                    return f"{prefix}{quote}{spec}{ext}{quote}"
+            return m.group(0)
+
+        new_txt = import_re.sub(_repl, txt)
+        if new_txt != txt:
+            if not dry_run:
+                jf.write_text(new_txt, encoding="utf-8")
+            changed.append(f"node_esm_extension:{jf.relative_to(repo)}")
+    return changed
+
+
+def heal_node_missing_dep(repo: Path, log: str, dry_run: bool = False) -> list[str]:
+    pkg_json = repo / "package.json"
+    if not pkg_json.is_file() or not shutil.which("npm"):
+        return []
+    try:
+        pkg = json.loads(pkg_json.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    deps = set((pkg.get("dependencies") or {}).keys()) | set((pkg.get("devDependencies") or {}).keys())
+    if not deps:
+        return []
+    node_mods = repo / "node_modules"
+    needs_install = not node_mods.is_dir()
+    if not needs_install:
+        for m in re.findall(r"Cannot find (?:module|package) '([@a-zA-Z0-9_./-]+)'", log):
+            base = "/".join(m.split("/")[:2]) if m.startswith("@") else m.split("/")[0]
+            if base in deps and not (node_mods / base).exists():
+                needs_install = True
+                break
+    if not needs_install:
+        return []
+    if dry_run:
+        return ["node_missing_dep:npm_install_dry_run"]
+    cmd = ["npm", "ci", "--ignore-scripts"] if (repo / "package-lock.json").is_file() else ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"]
+    rc, _ = run_cmd(cmd, cwd=repo, timeout=120)
+    return [f"node_missing_dep:{' '.join(cmd)}"] if rc == 0 else []
+
+
+def heal_py310_iso_z(repo: Path, dry_run: bool = False) -> list[str]:
+    changed: list[str] = []
+    pat = re.compile(r"((?:datetime\.)?datetime\.fromisoformat\()(str\([a-zA-Z0-9_.]+\)|[a-zA-Z0-9_.]+)(\))")
+    search_roots = [repo / "src"] if (repo / "src").is_dir() else [repo]
+    for root in search_roots:
+        for pf in sorted(root.rglob("*.py")):
+            if any(seg in pf.parts for seg in (".git", ".venv", "node_modules", "__pycache__")):
+                continue
+            txt = pf.read_text(encoding="utf-8", errors="ignore")
+            if "fromisoformat(" in txt and '.replace("Z", "+00:00")' not in txt and ".replace('Z', '+00:00')" not in txt:
+                new_txt, cnt = pat.subn(r'\1str(\2).strip().replace("Z", "+00:00")\3', txt)
+                if cnt > 0 and new_txt != txt:
+                    if not dry_run:
+                        pf.write_text(new_txt, encoding="utf-8")
+                    changed.append(f"py310_iso_z:{pf.relative_to(repo)}")
+    return changed
+
+
+def heal_py310_fstring_backslash(repo: Path, log: str, dry_run: bool = False) -> list[str]:
+    """Fixes common `f"...{'\n'.join(x)}..."` single-line Py3.10/3.11 syntax errors safely."""
+    changed: list[str] = []
+    m_file = re.search(r'File "([^"]+\.py)", line (\d+)', log)
+    if not m_file:
+        return changed
+    fp = Path(m_file.group(1))
+    if not fp.is_absolute():
+        fp = (repo / fp).resolve()
+    if not fp.is_file() or not str(fp).startswith(str(repo.resolve())):
+        return changed
+    line_no = int(m_file.group(2))
+    lines = fp.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+    if not (1 <= line_no <= len(lines)):
+        return changed
+    target = lines[line_no - 1]
+    indent = re.match(r"^([ \t]*)", target).group(1)
+    # Pattern: {'\\n'.join(...)} inside f-string
+    m_join = re.search(r"\{(['\"])\\n\1\.join\(([^}]+)\)\}", target)
+    if m_join:
+        expr = m_join.group(2)
+        new_line = target[: m_join.start()] + "{_joined_nl}" + target[m_join.end() :]
+        lines[line_no - 1] = f'{indent}_joined_nl = "\\n".join({expr})\n' + new_line
+        if not dry_run:
+            fp.write_text("".join(lines), encoding="utf-8")
+        changed.append(f"py310_fstring_backslash:{fp.relative_to(repo)}:{line_no}")
+    return changed
+
+
+def heal_missing_python_dep(repo: Path, log: str, dry_run: bool = False) -> list[str]:
+    changed: list[str] = []
+    mods = re.findall(r"ModuleNotFoundError: No module named '([a-zA-Z0-9_\-]+)'", log)
+    wf_dir = repo / ".github" / "workflows"
+    if not mods or not wf_dir.is_dir():
+        return changed
+    for raw_mod in dict.fromkeys(mods):
+        pkg = PY_IMPORT_TO_PKG.get(raw_mod, raw_mod).lower()
+        if pkg not in ALLOWLIST_PY_DEPS:
+            continue
+        for wf in sorted(wf_dir.glob("*.y*ml")):
+            txt = wf.read_text(encoding="utf-8", errors="ignore")
+            if pkg not in txt.lower() and re.search(r"pip install[^\n]*", txt):
+                new_txt, cnt = re.subn(r"(pip install(?:\s+-U|\s+--upgrade)?\s+(?:-e\s+\.(?:\[[^\]]+\])?|pytest[^\n]*))", rf"\1 {pkg}", txt, count=1)
+                if cnt > 0 and new_txt != txt:
+                    if not dry_run:
+                        wf.write_text(new_txt, encoding="utf-8")
+                    changed.append(f"missing_python_dep:{pkg}:{wf.relative_to(repo)}")
+    return changed
+
+
+def verify_workflows_clean(repo: Path) -> tuple[bool, list[str]]:
+    issues: list[str] = []
+    wf_dir = repo / ".github" / "workflows"
+    if not wf_dir.is_dir():
+        return True, []
+    try:
+        import yaml
+    except ImportError:
+        yaml = None
+    for wf in sorted(wf_dir.glob("*.y*ml")):
+        txt = wf.read_text(encoding="utf-8", errors="replace")
+        rel = str(wf.relative_to(repo))
+        if re.search(r"^[ \t]*[\w-]+:[ \t]+-[ \t]+", txt, re.M):
+            issues.append(f"yaml_inline_list:{rel}")
+        if yaml is not None:
+            try:
+                if not isinstance(yaml.safe_load(txt), dict):
+                    issues.append(f"yaml_not_mapping:{rel}")
+            except Exception as exc:
+                issues.append(f"yaml_syntax:{rel}:{str(exc)[:80]}")
+        if re.search(r'["\']3\.[89]["\']', txt):
+            issues.append(f"eol_python_matrix:{rel}")
+        if re.search(r"node-version\s*:\s*(?:\[[^\]]*\b(?:14|16|18)\b|['\"]?(?:14|16|18)(?:\.x)?['\"]?\s*$)", txt, re.M):
+            issues.append(f"eol_node_matrix:{rel}")
+    return len(issues) == 0, issues
+
+
+def diff_safety_check(repo: Path) -> tuple[bool, str]:
+    rc, diff = run_cmd(["git", "diff"], repo)
+    if rc != 0:
+        return True, "non_git_or_clean"
+    added = "\n".join(l for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++"))
+    if SECRET_RE.search(added):
+        return False, "secret_pattern_in_diff"
+    if SKIP_HACK_RE.search(added):
+        return False, "skip_hack_in_diff"
+    _, name_st = run_cmd(["git", "diff", "--name-status"], repo)
+    deleted_tests = [l for l in name_st.splitlines() if l.startswith("D\t") and "test" in l.lower()]
+    if deleted_tests:
+        return False, f"deleted_test_files:{','.join(deleted_tests)}"
+    return True, "clean"
 
 
 def verify_repo(repo: Path, cmds: list[list[str]]) -> tuple[bool, list[dict[str, Any]]]:
@@ -173,6 +459,10 @@ def verify_repo(repo: Path, cmds: list[list[str]]) -> tuple[bool, list[dict[str,
         outcomes.append({"cmd": " ".join(cmd), "rc": rc, "tail": out.splitlines()[-5:]})
         if rc != 0:
             all_ok = False
+    wf_ok, wf_issues = verify_workflows_clean(repo)
+    if not wf_ok:
+        all_ok = False
+        outcomes.append({"cmd": "workflow_hygiene", "rc": 1, "tail": wf_issues})
     return all_ok, outcomes
 
 
@@ -180,18 +470,31 @@ def detect_verify_cmds(repo: Path) -> list[list[str]]:
     cmds: list[list[str]] = []
     tests_dir = repo / "tests"
     if tests_dir.is_dir() and (list(tests_dir.rglob("test_*.py")) or list(tests_dir.rglob("*_test.py"))):
+        venv_py = repo / ".venv" / "bin" / "pytest"
+        py_bin = str(venv_py) if venv_py.is_file() else (shutil.which("pytest") or "pytest")
         if (tests_dir / "pytest.ini").is_file():
             cmds.append([sys.executable, "-m", "pytest", "-c", "tests/pytest.ini", "--rootdir", "tests", "tests", "-q"])
         else:
-            cmds.append([shutil.which("pytest") or "pytest", "-q"])
+            cmds.append([py_bin, "-q"])
+    ran_npm = False
     pkg = repo / "package.json"
     if pkg.is_file():
         try:
-            t = ((json.loads(pkg.read_text()).get("scripts") or {}).get("test") or "").strip()
+            t = ((json.loads(pkg.read_text(encoding="utf-8")).get("scripts") or {}).get("test") or "").strip()
             if t and "no test specified" not in t.lower() and "pytest" not in t.lower():
                 cmds.append(["npm", "test"])
+                ran_npm = True
         except Exception:
             pass
+    if not ran_npm:
+        js_files = []
+        for d in ("tests", "test"):
+            if (repo / d).is_dir():
+                js_files += sorted(str(f.relative_to(repo)) for f in (repo / d).glob("*.test.*js"))
+        if js_files:
+            cmds.append(["node", "--test"] + js_files)
+    if (repo / "go.mod").is_file() and shutil.which("go") and any(repo.rglob("*_test.go")):
+        cmds.append(["go", "test", "./..."])
     return cmds
 
 
@@ -211,28 +514,63 @@ def attempt_llm_repair(repo: Path, failure_log: str) -> tuple[bool, str]:
     return rc == 0, out[-500:]
 
 
-def heal_repo(repo: Path, failure_log: str, allow_llm: bool = False, commit: bool = False) -> dict[str, Any]:
+def heal_repo(
+    repo: Path,
+    failure_log: str,
+    allow_llm: bool = False,
+    commit: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
     t0 = time.monotonic()
     sigs = classify_failure(failure_log)
-    # Record dirty state before editing so we only revert our own failed patch if repo was clean
     was_clean = run_cmd(["git", "status", "--porcelain"], repo)[1] == ""
     actions: list[str] = []
 
     if "rfc7230_early_413" in sigs:
-        actions += heal_early_413(repo)
+        actions += heal_early_413(repo, dry_run=dry_run)
     if "stale_pycache" in sigs:
-        actions += heal_stale_pycache(repo)
+        actions += heal_stale_pycache(repo, dry_run=dry_run)
     if "eol_python_matrix" in sigs:
-        actions += heal_eol_python_matrix(repo)
+        actions += heal_eol_python_matrix(repo, dry_run=dry_run)
+    if "eol_node_matrix" in sigs:
+        actions += heal_eol_node_matrix(repo, dry_run=dry_run)
+    if "yaml_inline_list" in sigs:
+        actions += heal_yaml_inline_list(repo, dry_run=dry_run)
+    if "deprecated_gh_actions" in sigs:
+        actions += heal_deprecated_gh_actions(repo, dry_run=dry_run)
     if "hardcoded_home_path" in sigs:
-        actions += heal_hardcoded_home_paths(repo)
+        actions += heal_hardcoded_home_paths(repo, dry_run=dry_run)
     if "ephemeral_port_eaddrinuse" in sigs:
-        actions += heal_ephemeral_port(repo, failure_log)
+        actions += heal_ephemeral_port(repo, failure_log, dry_run=dry_run)
+    if "node_eaddrinuse" in sigs:
+        actions += heal_node_eaddrinuse(repo, dry_run=dry_run)
+    if "node_esm_extension" in sigs:
+        actions += heal_node_esm_extension(repo, failure_log, dry_run=dry_run)
+    if "node_missing_dep" in sigs:
+        actions += heal_node_missing_dep(repo, failure_log, dry_run=dry_run)
     if "py310_iso_z" in sigs:
-        actions += heal_py310_iso_z(repo)
+        actions += heal_py310_iso_z(repo, dry_run=dry_run)
+    if "py310_fstring_backslash" in sigs:
+        actions += heal_py310_fstring_backslash(repo, failure_log, dry_run=dry_run)
+    if "missing_python_dep" in sigs:
+        actions += heal_missing_python_dep(repo, failure_log, dry_run=dry_run)
+
+    if dry_run:
+        return {
+            "version": VERSION,
+            "repo": repo.name,
+            "path": str(repo),
+            "dry_run": True,
+            "signatures": sigs,
+            "planned_actions": actions,
+            "healed": False,
+            "duration_s": round(time.monotonic() - t0, 2),
+        }
 
     verify_cmds = detect_verify_cmds(repo)
-    passed, outcomes = verify_repo(repo, verify_cmds) if verify_cmds else (False, [])
+    passed, outcomes = verify_repo(repo, verify_cmds) if verify_cmds else verify_workflows_clean(repo)
+    if isinstance(outcomes, list) and outcomes and isinstance(outcomes[0], str):
+        outcomes = [{"cmd": "workflow_hygiene", "rc": 0 if passed else 1, "tail": outcomes}]
 
     engine = "deterministic"
     llm_note = ""
@@ -241,8 +579,13 @@ def heal_repo(repo: Path, failure_log: str, allow_llm: bool = False, commit: boo
         ok_llm, llm_note = attempt_llm_repair(repo, failure_log)
         passed, outcomes = verify_repo(repo, verify_cmds) if verify_cmds else (ok_llm, [])
 
+    safe, safety_reason = diff_safety_check(repo)
+    if not safe:
+        passed = False
+        outcomes.append({"cmd": "diff_safety_check", "rc": 1, "tail": [safety_reason]})
+
     reverted = False
-    if not passed and was_clean and actions:
+    if not passed and was_clean and (actions or engine == "agy-llm"):
         run_cmd(["git", "checkout", "--", "."], repo)
         reverted = True
 
@@ -254,11 +597,13 @@ def heal_repo(repo: Path, failure_log: str, allow_llm: bool = False, commit: boo
             committed_sha = run_cmd(["git", "rev-parse", "--short", "HEAD"], repo)[1]
 
     receipt = {
+        "version": VERSION,
         "repo": repo.name,
         "path": str(repo),
         "signatures": sigs,
         "engine": engine,
         "actions": actions,
+        "safety": safety_reason,
         "healed": passed,
         "reverted": reverted,
         "committed_sha": committed_sha,
@@ -272,48 +617,104 @@ def heal_repo(repo: Path, failure_log: str, allow_llm: bool = False, commit: boo
     return receipt
 
 
+def _ticket_log(data: dict[str, Any]) -> str:
+    return "\n".join([
+        *(c.get("output", "") for c in data.get("checks", [])),
+        *data.get("workflow_issues", []),
+        *data.get("workflow_warnings", []),
+        *data.get("antipattern_warnings", []),
+        *data.get("web_issues", []),
+    ])
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Zoth Automated Test Failure Self-Healer")
+    ap = argparse.ArgumentParser(description=f"Zoth Multi-Ecosystem Automated Test Failure Self-Healer (v{VERSION})")
     ap.add_argument("--ticket", help="Path to JSON failure ticket generated by zoth-test-fleet or zoth-ci-gate")
     ap.add_argument("--repo", help="Direct repository path to test & heal")
     ap.add_argument("--drain-queue", action="store_true", help="Process all queued failure tickets")
+    ap.add_argument("--workers", type=int, default=2, help="Parallel workers for --drain-queue (default: 2)")
+    ap.add_argument("--list-queue", action="store_true", help="List pending failure tickets in queue")
+    ap.add_argument("--history", type=int, nargs="?", const=10, help="Show last N heal receipts from history")
+    ap.add_argument("--dry-run", action="store_true", help="Classify and report planned healers without modifying files")
     ap.add_argument("--allow-llm", action="store_true", help="Escalate unresolved failures to headless agy agent")
     ap.add_argument("--commit", action="store_true", help="Commit verified fix locally")
     ap.add_argument("--json", action="store_true", help="Print JSON receipt")
+    ap.add_argument("--version", action="version", version=f"zoth-test-heal {VERSION}")
     args = ap.parse_args()
 
     allow_llm = args.allow_llm or os.environ.get("ZOTH_HEAL_LLM") == "1"
 
+    if args.list_queue:
+        tickets = sorted(QUEUE_DIR.glob("*.json")) if QUEUE_DIR.is_dir() else []
+        items = []
+        for tk in tickets:
+            try:
+                d = json.loads(tk.read_text(encoding="utf-8"))
+                items.append({"ticket": str(tk), "repo": d.get("repo"), "signatures": classify_failure(_ticket_log(d)), "timestamp": d.get("timestamp")})
+            except Exception:
+                items.append({"ticket": str(tk), "error": "unreadable"})
+        if args.json:
+            print(json.dumps({"queued": len(items), "tickets": items}, indent=2))
+        else:
+            print(f"=== ZOTH HEALER QUEUE ({len(items)} pending) ===")
+            for it in items:
+                print(f"  - {it.get('repo', '?'):30s} sigs={it.get('signatures')} ({it['ticket']})")
+        return 0
+
+    if args.history is not None:
+        files = sorted(HISTORY_DIR.glob("*.json"), reverse=True)[: args.history] if HISTORY_DIR.is_dir() else []
+        recs = []
+        for hf in files:
+            try:
+                recs.append(json.loads(hf.read_text(encoding="utf-8")))
+            except Exception:
+                pass
+        healed_n = sum(1 for r in recs if r.get("healed"))
+        if args.json:
+            print(json.dumps({"shown": len(recs), "healed": healed_n, "receipts": recs}, indent=2))
+        else:
+            print(f"=== ZOTH HEALER HISTORY (last {len(recs)}, healed={healed_n}/{len(recs)}) ===")
+            for r in recs:
+                tag = "HEALED" if r.get("healed") else "FAILED"
+                print(f"  [{tag:6s}] {r.get('repo','?'):28s} engine={r.get('engine','?'):13s} sigs={r.get('signatures')} actions={len(r.get('actions',[]))}")
+        return 0
+
     if args.drain_queue:
         tickets = sorted(QUEUE_DIR.glob("*.json")) if QUEUE_DIR.is_dir() else []
-        receipts = []
-        for tk in tickets:
+
+        def _proc_ticket(tk: Path) -> dict[str, Any]:
             data = json.loads(tk.read_text(encoding="utf-8"))
-            log = "\n".join(c.get("output", "") for c in data.get("checks", [])) + "\n" + "\n".join(data.get("workflow_issues", []))
-            rec = heal_repo(Path(data["path"]), log, allow_llm=allow_llm, commit=args.commit)
-            receipts.append(rec)
-            if rec["healed"]:
+            rec = heal_repo(Path(data["path"]), _ticket_log(data), allow_llm=allow_llm, commit=args.commit, dry_run=args.dry_run)
+            if rec.get("healed") and not args.dry_run:
                 tk.unlink(missing_ok=True)
-        print(json.dumps({"drained": len(receipts), "healed": sum(1 for r in receipts if r["healed"]), "receipts": receipts}, indent=2))
-        return 0 if all(r["healed"] for r in receipts) else 1
+            return rec
+
+        receipts: list[dict[str, Any]] = []
+        if len(tickets) <= 1:
+            receipts = [_proc_ticket(tk) for tk in tickets]
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+                receipts = list(ex.map(_proc_ticket, tickets))
+        out = {"drained": len(receipts), "healed": sum(1 for r in receipts if r.get("healed")), "dry_run": args.dry_run, "receipts": receipts}
+        print(json.dumps(out, indent=2))
+        return 0 if (args.dry_run or all(r.get("healed") for r in receipts)) else 1
 
     if args.ticket:
         tk = Path(args.ticket)
         data = json.loads(tk.read_text(encoding="utf-8"))
         repo = Path(data["path"])
-        log = "\n".join(c.get("output", "") for c in data.get("checks", [])) + "\n" + "\n".join(data.get("workflow_issues", []) + data.get("web_issues", []))
-        rec = heal_repo(repo, log, allow_llm=allow_llm, commit=args.commit)
-        if rec["healed"]:
+        rec = heal_repo(repo, _ticket_log(data), allow_llm=allow_llm, commit=args.commit, dry_run=args.dry_run)
+        if rec.get("healed") and not args.dry_run:
             tk.unlink(missing_ok=True)
     elif args.repo:
         repo = Path(args.repo).resolve()
         cmds = detect_verify_cmds(repo)
         ok, outs = verify_repo(repo, cmds)
         if ok:
-            rec = {"repo": repo.name, "healed": True, "already_passing": True, "verify": outs}
+            rec = {"version": VERSION, "repo": repo.name, "healed": True, "already_passing": True, "verify": outs}
         else:
             log = "\n".join("\n".join(o.get("tail", [])) for o in outs)
-            rec = heal_repo(repo, log, allow_llm=allow_llm, commit=args.commit)
+            rec = heal_repo(repo, log, allow_llm=allow_llm, commit=args.commit, dry_run=args.dry_run)
     else:
         ap.print_help()
         return 2
@@ -321,9 +722,10 @@ def main() -> int:
     if args.json:
         print(json.dumps(rec, indent=2))
     else:
-        tag = "HEALED" if rec.get("healed") else "NEEDS_ATTENTION"
-        print(f"[zoth-test-heal] {tag} {rec['repo']} | sigs={rec.get('signatures')} | actions={rec.get('actions')} | sha={rec.get('committed_sha')}")
-    return 0 if rec.get("healed") else 1
+        tag = "DRY_RUN" if args.dry_run else ("HEALED" if rec.get("healed") else "NEEDS_ATTENTION")
+        acts = rec.get("planned_actions") if args.dry_run else rec.get("actions")
+        print(f"[zoth-test-heal v{VERSION}] {tag} {rec['repo']} | sigs={rec.get('signatures')} | actions={acts} | sha={rec.get('committed_sha', '')}")
+    return 0 if (args.dry_run or rec.get("healed")) else 1
 
 
 if __name__ == "__main__":

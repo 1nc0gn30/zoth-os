@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Zoth AutoBot — Context-Window Autonomous Bot Governor CLI (v1.0.0)
+# Zoth AutoBot — Context-Window Autonomous Bot Governor CLI (v4.0.0)
 REPO_DIR=""
 for candidate in \
   "$HOME/NullAITech/zoth-autobot" \
   "/opt/zoth-autobot"
 do
-  if [[ -f "$candidate/server.py" ]]; then
+  if [[ -f "$candidate/cli.py" && -f "$candidate/server.py" ]]; then
     REPO_DIR="$candidate"
     break
   fi
 done
+
+if [[ -z "$REPO_DIR" ]]; then
+  echo "Error: zoth-autobot repository not found (expected ~/NullAITech/zoth-autobot or /opt/zoth-autobot)" >&2
+  exit 1
+fi
 
 PY_BIN="python3"
 if [[ -x "/opt/zothos-ai-env/bin/python3" ]]; then
@@ -24,9 +29,9 @@ URL="http://${HOST}:${PORT}"
 
 open_browser() {
   if command -v zoth-chrome >/dev/null 2>&1; then
-    nohup zoth-chrome "$URL" >/dev/null 2>&1 &
+    nohup zoth-chrome "$URL" </dev/null >/dev/null 2>&1 &
   elif command -v xdg-open >/dev/null 2>&1; then
-    nohup xdg-open "$URL" >/dev/null 2>&1 &
+    nohup xdg-open "$URL" </dev/null >/dev/null 2>&1 &
   else
     echo "Open $URL in your browser"
   fi
@@ -36,15 +41,13 @@ cmd="${1:-help}"
 case "$cmd" in
   open)
     if ! curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
-      if [[ -n "$REPO_DIR" ]]; then
-        nohup "$PY_BIN" "$REPO_DIR/server.py" --host "$HOST" --port "$PORT" >/dev/null 2>&1 &
-        for _ in $(seq 1 25); do
-          if curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
-            break
-          fi
-          sleep 0.2
-        done
-      fi
+      nohup "$PY_BIN" "$REPO_DIR/server.py" --host "$HOST" --port "$PORT" </dev/null >/dev/null 2>&1 &
+      for _ in $(seq 1 25); do
+        if curl -fsS --max-time 1 "${URL}/health" >/dev/null 2>&1; then
+          break
+        fi
+        sleep 0.2
+      done
     fi
     open_browser
     ;;
@@ -52,59 +55,55 @@ case "$cmd" in
     shift || true
     exec "$PY_BIN" "$REPO_DIR/server.py" --host "$HOST" --port "$PORT" "$@"
     ;;
-  status|--json)
-    curl -fsS "${URL}/health" && echo
-    ;;
-  scan|sessions)
-    curl -fsS "${URL}/api/sessions?refresh=1" && echo
-    ;;
-  overview)
-    curl -fsS "${URL}/api/overview?refresh=1" && echo
-    ;;
-  calibration|prove)
-    curl -fsS "${URL}/api/calibration" && echo
-    ;;
-  bots)
-    curl -fsS "${URL}/api/bots" && echo
-    ;;
-  policy)
-    shift || true
-    if [[ -n "${1:-}" ]]; then
-      curl -fsS -X POST -H "Content-Type: application/json" -d "{\"mode\":\"$1\"}" "${URL}/api/policy" && echo
-    else
-      curl -fsS "${URL}/api/policy" && echo
-    fi
-    ;;
-  forge)
-    shift || true
-    sid="${1:-}"
-    if [[ -z "$sid" ]]; then
-      echo "Usage: zoth-autobot forge <session_id>" >&2
-      exit 1
-    fi
-    curl -fsS -X POST -H "Content-Type: application/json" -d "{\"session_id\":\"${sid}\"}" "${URL}/api/forge" && echo
-    ;;
-  ledger)
-    curl -fsS "${URL}/api/ledger" && echo
+  mcp)
+    exec "$PY_BIN" "$REPO_DIR/mcp_server.py"
     ;;
   --help|-h|help)
     cat <<EOF
-zoth-autobot — Context-Window Autonomous Bot Governor CLI (v1.0.0, :${PORT})
+zoth-autobot — Context-Window Autonomous Bot Governor CLI (v4.0.0, :${PORT})
 
 Usage:
-  zoth-autobot open                         Start daemon if needed and open Control Surface
-  zoth-autobot serve [--host H] [--port P]  Run governor daemon in foreground
-  zoth-autobot status | --json              Query /health JSON
-  zoth-autobot scan | sessions              Scan & evaluate live AGY + Hermes context windows
-  zoth-autobot overview                     Full telemetry, sessions, bots, policy & ledger JSON
-  zoth-autobot calibration | prove          Run 5-scenario over-bot/under-bot proof suite
-  zoth-autobot bots                         List unified bots (local + Zoth Bot OS :8190)
-  zoth-autobot policy [copilot|autonomous|observe]  Inspect or switch governor operating mode
-  zoth-autobot forge <session_id>           Forge or evolve a bot from a live monitored session
-  zoth-autobot ledger                       Inspect adaptive decision audit ledger
+  zoth-autobot open                                   Start daemon if needed and open Control Surface
+  zoth-autobot serve [--host H] [--port P]            Run governor daemon in foreground
+  zoth-autobot mcp                                    Run stdio JSON-RPC 2.0 MCP server (18 tools, AGY/Hermes/Muse)
+
+Delegated CLI Commands (supports --local, --json, --table, and --url <base>):
+  zoth-autobot status | --json [--local]              Query governor health JSON
+  zoth-autobot doctor [--local] [--no-bridges]        Run full operational self-diagnostics & parity checks
+  zoth-autobot benchmark [--iterations N]             Run cold, warm, incremental-append & proof latency benchmark
+  zoth-autobot scan [--runtime all|agy|hermes|muse]   Scan & evaluate live AGY, Hermes & Muse windows
+  zoth-autobot handoffs [--local]                     List active cross-agent handoff clusters (AGY <-> Hermes <-> Muse)
+  zoth-autobot continuity [query] [--project slug]    Recall Chronicle Vault (:8161) open loops & breakage warnings
+  zoth-autobot timeline [--runtime ...] [--limit N]   Rolling Compaction Horizon Timeline & burn-rate ETA
+  zoth-autobot simulate [--prompt P] [--fill 0.45]    Run What-If session profile through 5-axis Governor
+  zoth-autobot replay <session_id> [--local]          Step-by-step Schmitt-Trigger replay & exact tipping point
+  zoth-autobot sweep [--prompt P] [--turns N]         5%..95% fill tipping curve & 0.55..0.85 spawn-gate sweep
+  zoth-autobot overview [--local]                     Full telemetry, sessions, handoffs, hygiene, policy & ledger
+  zoth-autobot calibration | prove [--local]          Run 9-scenario Over-Bot / Under-Bot / Muse / Handoff proof suite
+  zoth-autobot bots [--local]                         List unified bots (local + Zoth Bot OS :8190)
+  zoth-autobot audit [--local]                        Run fleet hygiene & duplicate consolidation audit
+  zoth-autobot policy [observe|copilot|autonomous]    Inspect or switch governor operating mode
+  zoth-autobot forge <session_id> [--local]           Forge or evolve a bot from a live monitored session
+  zoth-autobot export <session_id> [md|json]          Export synthesized bot blueprint as Markdown or JSON
+  zoth-autobot brief <session_id> [--md|--json]       Compile sanitized, secret-redacted Context Handoff Brief
+  zoth-autobot ledger [--type TYPE] [--limit N]       Inspect & filter adaptive decision audit ledger
+  zoth-autobot backup [--out FILE] [--no-ledger]      Export portable policy/calibration/snooze/bots backup JSON
+  zoth-autobot restore <FILE> [--replace-bots]        Validate & restore a portable state backup JSON atomically
+  zoth-autobot metrics [--local]                      Print Prometheus/OpenMetrics 0.0.4 telemetry exposition
+  zoth-autobot analytics [--local]                    Show over-bot block rate, precision, runtime & archetype stats
+  zoth-autobot alerts [--limit N] [--table] [--test-webhook [URL]]  Show alerts or test signed sovereign webhook
+  zoth-autobot peers [--table] [--probe URL]          Aggregate Tailscale/LAN peer nodes or probe a sovereign peer
+  zoth-autobot route [prompt] [--cwd PATH] [--runtime agy|hermes|muse] [--table]  Auto-detect USE / EVOLVE / FORGE bot
+  zoth-autobot integrate [--apply] [--table]          Inspect or wire native MCP + skills in AGY, Hermes & Muse
+  zoth-autobot backfill [--apply] [--days N] [--require-workspace] [--table]  Harvest history & forge missing project bots
+  zoth-autobot bot-detail <bot_id>                    Inspect bot git commits, touched files, media & linked sessions
+  zoth-autobot bot-delete <bot_id> [--hard]           Soft-delete bot to Trash (or permanently purge with --hard)
+  zoth-autobot bot-restore <bot_id>                   Restore a soft-deleted bot from Trash & re-sync to Bot OS
+  zoth-autobot bot-activity [--action A] [--table]    Show bot lifecycle & routing activity feed
+  zoth-autobot watch [--interval S] [--count N]       Live terminal monitor with aligned bars & transition updates
 EOF
     ;;
   *)
-    exec "$PY_BIN" "$REPO_DIR/server.py" "$@"
+    exec "$PY_BIN" "$REPO_DIR/cli.py" "$@"
     ;;
 esac
