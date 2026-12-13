@@ -1,0 +1,971 @@
+#!/usr/bin/env python3
+"""zoth-disk-guard — Lightweight anti-bloat storage inspector & process-safe cache guard.
+
+Inspects local mounts (/, /tmp, /mnt/zoth-dev), RAM/swap, active build/browser processes,
+and pure regenerable caches. Never deletes source code, APKs, ISOs, models, or active
+Unity/Gradle/Chrome build directories.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+VERSION = "1.0.0"
+
+DEFAULT_MOUNTS = ("/", "/tmp", "/mnt/zoth-dev")
+
+# Extensions that must NEVER exist inside a cache directory targeted for deletion.
+PROTECTED_EXTENSIONS = frozenset(
+    {
+        ".iso",
+        ".gguf",
+        ".safetensors",
+        ".onnx",
+        ".pt",
+        ".pth",
+        ".ckpt",
+        ".jks",
+        ".keystore",
+        ".p12",
+        ".pem",
+        ".key",
+        ".kdbx",
+        ".sqlite",
+        ".sqlite3",
+        ".db",
+    }
+)
+
+# Relative path prefixes/names that are strictly forbidden from ever being removed.
+FORBIDDEN_DIR_NAMES = frozenset(
+    {
+        ".git",
+        "Assets",
+        "Packages",
+        "ProjectSettings",
+        "UserSettings",
+        "apks",
+        "vr-release-pack",
+        "NullAITech",
+    }
+)
+
+UNITY_PROC_MARKERS = (
+    "editor/unity",
+    "bee_backend",
+    "il2cpp",
+    "unityshadercompiler",
+    "unitypackagemanager",
+    "assetimportworker",
+    "unity.ilpp",
+    "unity.datastore",
+    "unityautoquitter",
+    "burst/client/bcl",
+)
+
+GRADLE_PROC_MARKERS = (
+    "org.gradle.launcher",
+    "gradledaemon",
+    "/gradle",
+    "gradlew",
+)
+
+CHROME_HEADLESS_MARKERS = (
+    "google-chrome-headless",
+    "chrome-headless-shell",
+    "playwright_chromiumdev_profile",
+)
+
+
+def fmt_bytes(num_bytes: int | None) -> str:
+    """Format bytes in a concise human-readable unit."""
+    if num_bytes is None:
+        return "skipped"
+    size = float(max(0, num_bytes))
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024.0 or unit == "TiB":
+            if unit == "B":
+                return f"{int(size)} B"
+            return f"{size:.1f} {unit}"
+        size /= 1024.0
+    return f"{size:.1f} TiB"
+
+
+def _normalize_slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def inspect_mounts(mount_paths: tuple[str, ...] = DEFAULT_MOUNTS) -> list[dict[str, Any]]:
+    """Inspect mountpoint capacity, free space, and inode usage via os.statvfs."""
+    results: list[dict[str, Any]] = []
+    for mp in mount_paths:
+        p = Path(mp)
+        if not p.exists():
+            results.append(
+                {
+                    "path": mp,
+                    "mounted": False,
+                    "status": "absent",
+                    "totalBytes": 0,
+                    "usedBytes": 0,
+                    "availBytes": 0,
+                    "totalGb": 0.0,
+                    "usedGb": 0.0,
+                    "availGb": 0.0,
+                    "usedPct": 0.0,
+                    "inodeUsedPct": 0.0,
+                }
+            )
+            continue
+        try:
+            st = os.statvfs(mp)
+            block_size = st.f_frsize or st.f_bsize or 4096
+            total = st.f_blocks * block_size
+            free_total = st.f_bfree * block_size
+            avail = st.f_bavail * block_size
+            used = max(0, total - free_total)
+            non_root_total = used + avail
+            used_pct = round((used / max(1, non_root_total)) * 100.0, 1)
+            inode_pct = (
+                round((1.0 - (st.f_favail / max(1, st.f_files))) * 100.0, 1)
+                if st.f_files > 0
+                else 0.0
+            )
+            if used_pct >= 90.0 or inode_pct >= 90.0:
+                status = "critical"
+            elif used_pct >= 80.0 or inode_pct >= 80.0:
+                status = "warn"
+            else:
+                status = "ok"
+            results.append(
+                {
+                    "path": mp,
+                    "mounted": True,
+                    "status": status,
+                    "totalBytes": total,
+                    "usedBytes": used,
+                    "availBytes": avail,
+                    "totalGb": round(total / (1024**3), 1),
+                    "usedGb": round(used / (1024**3), 1),
+                    "availGb": round(avail / (1024**3), 1),
+                    "usedPct": used_pct,
+                    "inodeUsedPct": inode_pct,
+                }
+            )
+        except OSError as exc:
+            results.append(
+                {
+                    "path": mp,
+                    "mounted": False,
+                    "status": "error",
+                    "error": str(exc),
+                }
+            )
+    return results
+
+
+def inspect_memory(meminfo_path: str | Path = "/proc/meminfo") -> dict[str, Any]:
+    """Read RAM and swap metrics from /proc/meminfo."""
+    mem_kb: dict[str, int] = {}
+    try:
+        text = Path(meminfo_path).read_text(encoding="utf-8", errors="ignore")
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                mem_kb[parts[0].rstrip(":")] = int(parts[1])
+    except OSError:
+        return {
+            "ram": {"totalMb": 0, "usedMb": 0, "availMb": 0, "usedPct": 0.0},
+            "swap": {"totalMb": 0, "usedMb": 0, "freeMb": 0, "usedPct": 0.0},
+        }
+
+    ram_total = mem_kb.get("MemTotal", 0) // 1024
+    ram_avail = mem_kb.get("MemAvailable", mem_kb.get("MemFree", 0)) // 1024
+    ram_used = max(0, ram_total - ram_avail)
+    ram_pct = round((ram_used / max(1, ram_total)) * 100.0, 1) if ram_total else 0.0
+
+    swap_total = mem_kb.get("SwapTotal", 0) // 1024
+    swap_free = mem_kb.get("SwapFree", 0) // 1024
+    swap_used = max(0, swap_total - swap_free)
+    swap_pct = round((swap_used / max(1, swap_total)) * 100.0, 1) if swap_total else 0.0
+
+    return {
+        "ram": {
+            "totalMb": ram_total,
+            "usedMb": ram_used,
+            "availMb": ram_avail,
+            "usedPct": ram_pct,
+        },
+        "swap": {
+            "totalMb": swap_total,
+            "usedMb": swap_used,
+            "freeMb": swap_free,
+            "usedPct": swap_pct,
+        },
+    }
+
+
+def detect_active_processes(proc_root: str | Path = "/proc") -> dict[str, Any]:
+    """Scan /proc/*/cmdline to detect active Unity, Gradle, Chrome, and pkg-manager builds.
+
+    Returns guard booleans, matching PID lists, and active project/user-data paths.
+    """
+    own_pid = os.getpid()
+    proc_path = Path(proc_root)
+
+    pids: dict[str, list[int]] = {
+        "unity": [],
+        "gradle": [],
+        "chrome": [],
+        "npm": [],
+        "uv": [],
+        "pip": [],
+        "go": [],
+        "node_gyp": [],
+    }
+    active_unity_projects: set[str] = set()
+    active_chrome_dirs: set[str] = set()
+    all_cmdlines: list[str] = []
+
+    if not proc_path.is_dir():
+        return {
+            "unity": False,
+            "gradle": False,
+            "chrome": False,
+            "npm": False,
+            "uv": False,
+            "pip": False,
+            "go": False,
+            "node_gyp": False,
+            "pids": pids,
+            "activeUnityProjects": [],
+            "activeChromeDirs": [],
+            "referencedPaths": [],
+        }
+
+    try:
+        entries = list(os.scandir(proc_path))
+    except OSError:
+        entries = []
+
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == own_pid:
+            continue
+        cmdline_file = Path(entry.path) / "cmdline"
+        try:
+            raw = cmdline_file.read_bytes()
+        except OSError:
+            continue
+        if not raw:
+            continue
+        argv = [part.decode("utf-8", errors="ignore") for part in raw.split(b"\x00") if part]
+        if not argv:
+            continue
+        joined = " ".join(argv)
+        lower = joined.lower()
+        exe_base = os.path.basename(argv[0]).lower()
+
+        # Ignore our own CLI or test runner invocations referencing marker words.
+        if "zoth-disk-guard" in lower or "test_zoth_disk_guard" in lower:
+            continue
+
+        all_cmdlines.append(joined)
+
+        is_unity = any(m in lower for m in UNITY_PROC_MARKERS) or exe_base in (
+            "unity",
+            "bee_backend",
+            "il2cpp",
+        )
+        if is_unity:
+            pids["unity"].append(pid)
+            for idx, tok in enumerate(argv):
+                if tok == "-projectPath" and idx + 1 < len(argv):
+                    active_unity_projects.add(os.path.realpath(argv[idx + 1]))
+                elif "-vr/" in tok or tok.endswith("-vr"):
+                    m_proj = re.search(r"(/[^\s\"']+?-vr)(?:/|$)", tok)
+                    if m_proj:
+                        active_unity_projects.add(os.path.realpath(m_proj.group(1)))
+
+        is_gradle = any(m in lower for m in GRADLE_PROC_MARKERS) or exe_base in (
+            "gradle",
+            "gradlew",
+        )
+        if is_gradle:
+            pids["gradle"].append(pid)
+
+        is_chrome_headless = (
+            any(m in lower for m in CHROME_HEADLESS_MARKERS)
+            or (
+                ("chrome" in exe_base or "chromium" in exe_base or "/chrome" in lower)
+                and ("--headless" in lower or "scoped_dir" in lower)
+            )
+        )
+        if is_chrome_headless:
+            pids["chrome"].append(pid)
+            for idx, tok in enumerate(argv):
+                if tok.startswith("--user-data-dir="):
+                    val = tok.split("=", 1)[1].strip()
+                    if val:
+                        active_chrome_dirs.add(os.path.realpath(val))
+                elif tok == "--user-data-dir" and idx + 1 < len(argv):
+                    active_chrome_dirs.add(os.path.realpath(argv[idx + 1]))
+            for m_ud in re.findall(r"--user-data-dir=([^\s\x00]+)", joined):
+                active_chrome_dirs.add(os.path.realpath(m_ud))
+
+        if exe_base == "npm" or (exe_base in ("node", "nodejs") and "npm-cli.js" in lower):
+            pids["npm"].append(pid)
+        if exe_base in ("uv", "uvx"):
+            pids["uv"].append(pid)
+        if exe_base in ("pip", "pip3") or ("-m pip" in lower):
+            pids["pip"].append(pid)
+        if exe_base == "go" and any(
+            sub in argv[1:3] for sub in ("build", "test", "run", "install", "mod")
+        ):
+            pids["go"].append(pid)
+        if "node-gyp" in lower:
+            pids["node_gyp"].append(pid)
+
+    return {
+        "unity": len(pids["unity"]) > 0,
+        "gradle": len(pids["gradle"]) > 0,
+        "chrome": len(pids["chrome"]) > 0,
+        "npm": len(pids["npm"]) > 0,
+        "uv": len(pids["uv"]) > 0,
+        "pip": len(pids["pip"]) > 0,
+        "go": len(pids["go"]) > 0,
+        "node_gyp": len(pids["node_gyp"]) > 0,
+        "pids": {k: sorted(v)[:20] for k, v in pids.items()},
+        "activeUnityProjects": sorted(active_unity_projects),
+        "activeChromeDirs": sorted(active_chrome_dirs),
+        "referencedPaths": sorted(active_unity_projects | active_chrome_dirs),
+    }
+
+
+def _dir_size_bytes(path: Path, max_files: int = 250_000) -> tuple[int, int]:
+    """Compute directory size in bytes without following symlinks."""
+    if not path.exists() or path.is_symlink():
+        return 0, 0
+    if path.is_file():
+        try:
+            return path.stat(follow_symlinks=False).st_size, 1
+        except OSError:
+            return 0, 0
+
+    total_bytes = 0
+    file_count = 0
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        else:
+                            total_bytes += entry.stat(follow_symlinks=False).st_size
+                            file_count += 1
+                            if file_count >= max_files:
+                                return total_bytes, file_count
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total_bytes, file_count
+
+
+def _contains_protected_artifacts(path: Path, sample_limit: int = 25_000) -> str | None:
+    """Verify a candidate cache target does not contain protected user artifacts or .git."""
+    if not path.exists() or path.is_symlink():
+        return None
+    checked = 0
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    if entry.name == ".git":
+                        return "contains_git_repo"
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        else:
+                            ext = Path(entry.name).suffix.lower()
+                            if ext in PROTECTED_EXTENSIONS:
+                                return f"contains_protected_file:{entry.name}"
+                            checked += 1
+                            if checked >= sample_limit:
+                                return None
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return None
+
+
+def _has_fresh_apk_for_unity_project(
+    project_dir: Path,
+    vr_apk_dir: Path,
+    min_apk_bytes: int = 1024,
+) -> tuple[bool, str | None]:
+    """Return (True, apk_path) if a finished non-empty APK exists for this Unity project."""
+    proj_slug = _normalize_slug(project_dir.name)
+    proj_slug_no_vr = proj_slug[:-2] if proj_slug.endswith("vr") else proj_slug
+
+    # 1. Check direct/build APK inside project directory (outside Library/ and Temp/)
+    try:
+        for child in project_dir.iterdir():
+            if child.name in ("Library", "Temp", "Assets", "Packages", "Logs", ".git"):
+                continue
+            if child.is_file() and child.suffix.lower() == ".apk":
+                if child.stat().st_size >= min_apk_bytes:
+                    return True, str(child)
+            elif child.is_dir() and not child.is_symlink():
+                for sub in child.iterdir():
+                    if sub.is_file() and sub.suffix.lower() == ".apk":
+                        if sub.stat().st_size >= min_apk_bytes:
+                            return True, str(sub)
+    except OSError:
+        pass
+
+    # 2. Check vr-release-pack/apks for a matching APK name
+    if vr_apk_dir.is_dir():
+        try:
+            for apk in vr_apk_dir.iterdir():
+                if not (apk.is_file() and apk.suffix.lower() == ".apk"):
+                    continue
+                if apk.stat().st_size < min_apk_bytes:
+                    continue
+                apk_slug = _normalize_slug(apk.stem)
+                if (
+                    proj_slug
+                    and (
+                        apk_slug == proj_slug
+                        or apk_slug == proj_slug_no_vr
+                        or (len(proj_slug_no_vr) >= 5 and proj_slug_no_vr in apk_slug)
+                    )
+                ):
+                    return True, str(apk)
+        except OSError:
+            pass
+
+    return False, None
+
+
+def is_safe_cache_target(target_path: Path, allowed_roots: tuple[Path, ...]) -> tuple[bool, str]:
+    """Final defense-in-depth validation before any deletion occurs."""
+    if target_path.is_symlink():
+        return False, "refused_symlink"
+    try:
+        resolved = target_path.resolve(strict=True)
+    except OSError:
+        return False, "missing"
+
+    if resolved == Path("/") or len(resolved.parts) < 3:
+        return False, "refused_root_or_shallow_path"
+    if resolved.name in FORBIDDEN_DIR_NAMES:
+        return False, f"refused_forbidden_name:{resolved.name}"
+
+    under_allowed = False
+    for root in allowed_roots:
+        try:
+            root_res = root.resolve()
+        except OSError:
+            continue
+        if resolved != root_res and root_res in resolved.parents:
+            under_allowed = True
+            break
+    if not under_allowed:
+        return False, "refused_outside_allowed_roots"
+
+    artifact_reason = _contains_protected_artifacts(resolved)
+    if artifact_reason:
+        return False, artifact_reason
+
+    return True, "ok"
+
+
+def discover_cache_targets(
+    home_dir: str | Path | None = None,
+    tmp_dir: str | Path = "/tmp",
+    guards: dict[str, Any] | None = None,
+    vr_apk_dir: str | Path | None = None,
+    min_apk_bytes: int = 1024,
+) -> list[dict[str, Any]]:
+    """Discover pure regenerable caches and evaluate live process-safety guards."""
+    home = Path(home_dir or Path.home()).expanduser()
+    tmp = Path(tmp_dir)
+    apks_dir = Path(vr_apk_dir) if vr_apk_dir else (home / "vr-release-pack" / "apks")
+    g = guards if guards is not None else detect_active_processes()
+    active_chrome_dirs = set(g.get("activeChromeDirs", []))
+    active_unity_projects = set(g.get("activeUnityProjects", []))
+
+    targets: list[dict[str, Any]] = []
+
+    def add_target(
+        category: str,
+        path: Path,
+        guard_blocked: bool,
+        reason: str,
+        skip_size_walk: bool = False,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        exists = path.exists() or path.is_symlink()
+        if not exists:
+            return
+        is_sym = path.is_symlink()
+        if is_sym:
+            guard_blocked = True
+            reason = "refused_symlink"
+            size_bytes: int | None = 0
+            file_count = 0
+        elif skip_size_walk:
+            size_bytes = None
+            file_count = 0
+        else:
+            size_bytes, file_count = _dir_size_bytes(path)
+
+        entry: dict[str, Any] = {
+            "category": category,
+            "path": str(path),
+            "sizeBytes": size_bytes,
+            "sizeHuman": fmt_bytes(size_bytes),
+            "fileCount": file_count,
+            "eligible": not guard_blocked,
+            "reason": "safe_regenerable_cache" if not guard_blocked else reason,
+        }
+        if extra:
+            entry.update(extra)
+        targets.append(entry)
+
+    # 1. Orphaned Chrome headless / scoped_dir* temp directories
+    if tmp.is_dir():
+        for pattern in ("scoped_dir*", "google-chrome-headless*"):
+            for match in sorted(glob.glob(str(tmp / pattern))):
+                p = Path(match)
+                real_p = os.path.realpath(match)
+                in_use = g.get("chrome", False) or real_p in active_chrome_dirs
+                add_target(
+                    "chrome_tmp_orphan",
+                    p,
+                    guard_blocked=in_use,
+                    reason="active_chrome_headless_process" if in_use else "ok",
+                )
+
+    # 2. ~/.cache/google-chrome-headless
+    add_target(
+        "chrome_headless_cache",
+        home / ".cache" / "google-chrome-headless",
+        guard_blocked=bool(g.get("chrome")),
+        reason="active_chrome_headless_process",
+    )
+
+    # 3. Package manager & language build caches
+    pkg_caches = (
+        ("npm_cacache", home / ".npm" / "_cacache", "npm"),
+        ("uv_cache", home / ".cache" / "uv", "uv"),
+        ("pip_cache", home / ".cache" / "pip", "pip"),
+        ("go_build_cache", home / ".cache" / "go-build", "go"),
+        ("node_gyp_cache", home / ".cache" / "node-gyp", "node_gyp"),
+    )
+    for cat, path, guard_key in pkg_caches:
+        blocked = bool(g.get(guard_key))
+        add_target(
+            cat,
+            path,
+            guard_blocked=blocked,
+            reason=f"active_{guard_key}_process",
+        )
+
+    # 4. ~/.gradle/caches/*/transforms (skip whenever Gradle OR Unity is active)
+    gradle_blocked = bool(g.get("gradle") or g.get("unity"))
+    gradle_reason = (
+        "active_unity_or_gradle_process" if gradle_blocked else "ok"
+    )
+    for match in sorted(glob.glob(str(home / ".gradle" / "caches" / "*" / "transforms"))):
+        add_target(
+            "gradle_transforms",
+            Path(match),
+            guard_blocked=gradle_blocked,
+            reason=gradle_reason,
+            skip_size_walk=bool(g.get("gradle")),
+        )
+
+    # 5. Finished Unity Library/Bee + Temp (ONLY when NO Unity/Gradle process is active AND fresh APK exists)
+    unity_any_active = bool(g.get("unity") or g.get("gradle"))
+    if home.is_dir():
+        try:
+            home_children = sorted(home.iterdir(), key=lambda p: p.name)
+        except OSError:
+            home_children = []
+        for child in home_children:
+            if not child.is_dir() or child.is_symlink():
+                continue
+            if child.name.startswith(".") or child.name in FORBIDDEN_DIR_NAMES:
+                continue
+            is_unity_proj = (
+                (child / "ProjectSettings" / "ProjectVersion.txt").is_file()
+                and (child / "Assets").is_dir()
+            )
+            if not is_unity_proj:
+                continue
+            real_proj = os.path.realpath(str(child))
+            has_apk, apk_path = _has_fresh_apk_for_unity_project(
+                child, apks_dir, min_apk_bytes=min_apk_bytes
+            )
+            for sub_name in ("Library/Bee", "Temp"):
+                sub_path = child / sub_name
+                if not (sub_path.exists() or sub_path.is_symlink()):
+                    continue
+                if unity_any_active or real_proj in active_unity_projects:
+                    # Do not touch or deeply walk active Unity build directories.
+                    add_target(
+                        "unity_build_cache",
+                        sub_path,
+                        guard_blocked=True,
+                        reason="active_unity_or_gradle_process",
+                        skip_size_walk=True,
+                        extra={"project": child.name, "freshApk": apk_path},
+                    )
+                elif not has_apk:
+                    add_target(
+                        "unity_build_cache",
+                        sub_path,
+                        guard_blocked=True,
+                        reason="no_fresh_apk_found",
+                        skip_size_walk=False,
+                        extra={"project": child.name, "freshApk": None},
+                    )
+                else:
+                    add_target(
+                        "unity_build_cache",
+                        sub_path,
+                        guard_blocked=False,
+                        reason="ok",
+                        skip_size_walk=False,
+                        extra={"project": child.name, "freshApk": apk_path},
+                    )
+
+    return targets
+
+
+def run_disk_guard(
+    mode: str = "report",
+    home_dir: str | Path | None = None,
+    tmp_dir: str | Path = "/tmp",
+    proc_root: str | Path = "/proc",
+    meminfo_path: str | Path = "/proc/meminfo",
+    mount_paths: tuple[str, ...] = DEFAULT_MOUNTS,
+    vr_apk_dir: str | Path | None = None,
+    min_apk_bytes: int = 1024,
+) -> dict[str, Any]:
+    """Execute report, dry-run, or clean-safe inspection/cleanup."""
+    if mode not in ("report", "dry-run", "clean-safe"):
+        raise ValueError(f"Unsupported mode: {mode}")
+
+    home = Path(home_dir or Path.home()).expanduser()
+    tmp = Path(tmp_dir)
+    allowed_roots = (home, tmp)
+
+    mounts = inspect_mounts(mount_paths)
+    memory = inspect_memory(meminfo_path)
+    guards = detect_active_processes(proc_root)
+    caches = discover_cache_targets(
+        home_dir=home,
+        tmp_dir=tmp,
+        guards=guards,
+        vr_apk_dir=vr_apk_dir,
+        min_apk_bytes=min_apk_bytes,
+    )
+
+    actions: list[dict[str, Any]] = []
+    deleted_bytes = 0
+    reclaimable_bytes = 0
+    guarded_bytes = 0
+    detected_bytes = 0
+
+    for item in caches:
+        sz = item["sizeBytes"] or 0
+        detected_bytes += sz
+        target_path = Path(item["path"])
+
+        if not item["eligible"]:
+            guarded_bytes += sz
+            actions.append(
+                {
+                    "path": item["path"],
+                    "category": item["category"],
+                    "action": "skipped",
+                    "reason": item["reason"],
+                    "bytes": item["sizeBytes"],
+                }
+            )
+            continue
+
+        safe_ok, safe_reason = is_safe_cache_target(target_path, allowed_roots)
+        if not safe_ok:
+            item["eligible"] = False
+            item["reason"] = safe_reason
+            guarded_bytes += sz
+            actions.append(
+                {
+                    "path": item["path"],
+                    "category": item["category"],
+                    "action": "refused",
+                    "reason": safe_reason,
+                    "bytes": item["sizeBytes"],
+                }
+            )
+            continue
+
+        reclaimable_bytes += sz
+
+        if mode == "clean-safe":
+            try:
+                if target_path.is_dir():
+                    shutil.rmtree(target_path)
+                else:
+                    target_path.unlink()
+                deleted_bytes += sz
+                actions.append(
+                    {
+                        "path": item["path"],
+                        "category": item["category"],
+                        "action": "deleted",
+                        "reason": "cleaned_safe_cache",
+                        "bytes": sz,
+                    }
+                )
+            except OSError as exc:
+                actions.append(
+                    {
+                        "path": item["path"],
+                        "category": item["category"],
+                        "action": "error",
+                        "reason": str(exc),
+                        "bytes": 0,
+                    }
+                )
+        elif mode == "dry-run":
+            actions.append(
+                {
+                    "path": item["path"],
+                    "category": item["category"],
+                    "action": "would_delete",
+                    "reason": "dry_run_safe_cache",
+                    "bytes": sz,
+                }
+            )
+        else:
+            actions.append(
+                {
+                    "path": item["path"],
+                    "category": item["category"],
+                    "action": "eligible",
+                    "reason": "safe_regenerable_cache",
+                    "bytes": sz,
+                }
+            )
+
+    # Re-sample mounts after clean-safe so caller gets post-clean headroom
+    mounts_after = inspect_mounts(mount_paths) if (mode == "clean-safe" and deleted_bytes > 0) else mounts
+
+    root_m = next((m for m in mounts_after if m["path"] == "/"), None)
+    tmp_m = next((m for m in mounts_after if m["path"] == "/tmp"), None)
+    swap_pct = memory.get("swap", {}).get("usedPct", 0.0)
+
+    overall = "ok"
+    if (root_m and root_m.get("status") == "critical") or (
+        tmp_m and tmp_m.get("status") == "critical"
+    ):
+        overall = "critical"
+    elif (
+        (root_m and root_m.get("status") == "warn")
+        or (tmp_m and tmp_m.get("status") == "warn")
+        or swap_pct >= 50.0
+    ):
+        overall = "warn"
+
+    active_guard_names = [
+        k
+        for k in ("unity", "gradle", "chrome", "npm", "uv", "pip", "go", "node_gyp")
+        if guards.get(k)
+    ]
+
+    return {
+        "ok": True,
+        "version": VERSION,
+        "mode": mode,
+        "ts": int(time.time() * 1000),
+        "status": overall,
+        "mounts": mounts_after,
+        "memory": memory,
+        "activeGuards": {
+            "active": active_guard_names,
+            "unity": guards["unity"],
+            "gradle": guards["gradle"],
+            "chrome": guards["chrome"],
+            "npm": guards["npm"],
+            "uv": guards["uv"],
+            "pip": guards["pip"],
+            "go": guards["go"],
+            "node_gyp": guards["node_gyp"],
+            "pids": guards["pids"],
+            "activeUnityProjects": guards["activeUnityProjects"],
+            "activeChromeDirs": guards["activeChromeDirs"],
+        },
+        "caches": caches,
+        "actions": actions,
+        "summary": {
+            "totalTargets": len(caches),
+            "eligibleTargets": sum(1 for c in caches if c["eligible"]),
+            "skippedTargets": sum(1 for c in caches if not c["eligible"]),
+            "detectedCacheBytes": detected_bytes,
+            "detectedCacheHuman": fmt_bytes(detected_bytes),
+            "reclaimableBytes": reclaimable_bytes,
+            "reclaimableHuman": fmt_bytes(reclaimable_bytes),
+            "guardedBytes": guarded_bytes,
+            "guardedHuman": fmt_bytes(guarded_bytes),
+            "deletedBytes": deleted_bytes,
+            "deletedHuman": fmt_bytes(deleted_bytes),
+        },
+    }
+
+
+def render_human_report(result: dict[str, Any]) -> str:
+    """Format disk-guard output as a compact, readable operator table."""
+    lines: list[str] = []
+    status_tag = result["status"].upper()
+    lines.append(
+        f"=== ZOTH DISK GUARD v{result['version']} [{result['mode'].upper()} | {status_tag}] ==="
+    )
+
+    lines.append("Mounts:")
+    for m in result["mounts"]:
+        if not m.get("mounted"):
+            lines.append(f"  {m['path']:14s}  NOT MOUNTED ({m.get('status')})")
+            continue
+        lines.append(
+            f"  {m['path']:14s}  {m['usedGb']:5.1f} / {m['totalGb']:5.1f} GiB "
+            f"({m['usedPct']:4.1f}%) | avail {m['availGb']:5.1f} GiB | "
+            f"inodes {m['inodeUsedPct']:4.1f}% [{m['status'].upper()}]"
+        )
+
+    ram = result["memory"]["ram"]
+    swap = result["memory"]["swap"]
+    lines.append(
+        f"Memory:  RAM {ram['usedMb']} / {ram['totalMb']} MiB ({ram['usedPct']}%, "
+        f"{ram['availMb']} MiB avail) | Swap {swap['usedMb']} / {swap['totalMb']} MiB ({swap['usedPct']}%)"
+    )
+
+    active = result["activeGuards"]["active"]
+    guard_str = ", ".join(active) if active else "none (all safe caches unblocked)"
+    lines.append(f"Guards:  active processes -> {guard_str}")
+    if result["activeGuards"]["activeUnityProjects"]:
+        lines.append(
+            "  Active Unity Projects: "
+            + ", ".join(result["activeGuards"]["activeUnityProjects"])
+        )
+
+    summary = result["summary"]
+    lines.append(
+        f"Caches:  {summary['totalTargets']} detected ({summary['detectedCacheHuman']}) | "
+        f"{summary['eligibleTargets']} eligible ({summary['reclaimableHuman']}) | "
+        f"{summary['skippedTargets']} guarded/skipped"
+    )
+    if result["mode"] == "clean-safe":
+        lines.append(f"Cleaned: {summary['deletedHuman']} reclaimed safely")
+
+    for act in result["actions"]:
+        tag = act["action"].upper()
+        sz = fmt_bytes(act["bytes"])
+        lines.append(f"  [{tag:12s}] {sz:>10s}  {act['path']}  ({act['reason']})")
+
+    return "\n".join(lines)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="zoth-disk-guard",
+        description="Local anti-bloat storage inspector and process-safe cache guard.",
+    )
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--report",
+        action="store_true",
+        help="Read-only inspection of mounts, RAM/swap, active guards, and caches (default).",
+    )
+    mode_group.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview which regenerable caches would be cleaned without deleting anything.",
+    )
+    mode_group.add_argument(
+        "--clean-safe",
+        action="store_true",
+        help="Delete only eligible pure regenerable caches when process guards are clear.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output.",
+    )
+    parser.add_argument(
+        "--home",
+        default=None,
+        help="Override home directory (primarily for testing).",
+    )
+    parser.add_argument(
+        "--tmp",
+        default="/tmp",
+        help="Override temp directory (default: /tmp).",
+    )
+    parser.add_argument(
+        "--proc-root",
+        default="/proc",
+        help="Override /proc root (primarily for testing).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.clean_safe:
+        mode = "clean-safe"
+    elif args.dry_run:
+        mode = "dry-run"
+    else:
+        mode = "report"
+
+    result = run_disk_guard(
+        mode=mode,
+        home_dir=args.home,
+        tmp_dir=args.tmp,
+        proc_root=args.proc_root,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(render_human_report(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

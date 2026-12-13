@@ -25,6 +25,11 @@
 #   zoth-cockpit                       # Full-screen curses terminal operations center
 #   zoth-tool-nexus                    # Interactive TUI tool dispatcher
 #   zoth-pkg list                      # Inspect installed system & 85 arsenal tools
+#   zoth-vps doctor                    # 20-point 24/7 VPS health, backup, CI-healer & API check (v2.6)
+#   zoth-sandbox audit-chroot          # Verify all 444 chroot /usr/local/bin binaries (+x, syntax, links)
+#   zoth-test-fleet / zoth-test-heal   # Multi-repo test runner & CI self-healing CLI suite
+#   zoth-disk-guard --report --json    # Process-safe disk, swap & regenerable cache inspector
+#   zothnet-tor-mode status --json     # 3/5-hop Sphinx mixnet & socks5h:// privacy mode inspector
 
 
 ## ═══════════════════════════════════════════════════════════════════════════════

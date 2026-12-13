@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""JWT Inspector Guard v2.6.0 — Live Cryptographic & Loopback Telemetry Braille TUI.
+"""JWT Inspector Guard v2.7.0 — Live Cryptographic & Loopback Telemetry Braille TUI.
 
 Renders genuine Unicode U+2800 2x4 sub-pixel Braille telemetry derived from real
 catalog JWT Shannon entropy distributions, live 127.0.0.1:8124 health state,
@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 DEFAULT_PORT = int(os.environ.get("JWT_GUARD_PORT", os.environ.get("PORT", "8124")))
 
 
@@ -28,11 +28,15 @@ def _redact_home(path_str: str) -> str:
 
 
 def _resolve_root() -> Optional[Path]:
-    for cand in (
+    here = Path(__file__).resolve()
+    candidates = [
         Path(os.path.expanduser("~")) / "NullAITech" / "jwt-inspector-guard",
         Path("/opt/jwt-inspector-guard"),
-        Path(__file__).resolve().parent.parent,
-    ):
+        here.parent.parent,
+    ]
+    if len(here.parents) > 3:
+        candidates.append(here.parents[3] / "opt" / "jwt-inspector-guard")
+    for cand in candidates:
         if (cand / "src" / "jwt_inspector_guard").is_dir():
             return cand
     return None
@@ -128,7 +132,7 @@ def collect_telemetry(port: int = DEFAULT_PORT) -> Dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="jwt-inspector-guard-tui",
-        description="JWT Inspector Guard v2.6.0 live cryptographic & loopback Braille telemetry TUI.",
+        description="JWT Inspector Guard v2.7.0 live cryptographic & loopback Braille telemetry TUI.",
     )
     parser.add_argument("--status", action="store_true", help="Print concise daemon & cryptographic status summary")
     parser.add_argument("--json", action="store_true", help="Output structured JSON telemetry report")

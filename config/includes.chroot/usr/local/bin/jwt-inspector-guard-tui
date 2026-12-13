@@ -28,11 +28,15 @@ def _redact_home(path_str: str) -> str:
 
 
 def _resolve_root() -> Optional[Path]:
-    for cand in (
+    here = Path(__file__).resolve()
+    candidates = [
         Path(os.path.expanduser("~")) / "NullAITech" / "jwt-inspector-guard",
         Path("/opt/jwt-inspector-guard"),
-        Path(__file__).resolve().parent.parent,
-    ):
+        here.parent.parent,
+    ]
+    if len(here.parents) > 3:
+        candidates.append(here.parents[3] / "opt" / "jwt-inspector-guard")
+    for cand in candidates:
         if (cand / "src" / "jwt_inspector_guard").is_dir():
             return cand
     return None

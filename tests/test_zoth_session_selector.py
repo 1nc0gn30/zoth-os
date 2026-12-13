@@ -4,6 +4,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SELECTOR = (
     REPO_ROOT / "config" / "includes.chroot" / "usr" / "local" / "bin"
@@ -43,6 +45,7 @@ def test_script_syntax_and_executable_bit():
     assert SELECTOR.stat().st_mode & 0o111
 
 
+@pytest.mark.skipif(not LIVE.is_file(), reason="no live zoth-session-selector installed on this host")
 def test_live_file_preserved_and_documented():
     assert LIVE.is_file()  # standing boot path, intentionally untouched
     live = LIVE.read_text(encoding="utf-8")

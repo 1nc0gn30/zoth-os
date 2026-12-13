@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Canonical portable ZothOS CLI wrapper for JWT Inspector Guard v2.6.0.
+"""Canonical portable ZothOS CLI wrapper for JWT Inspector Guard v2.7.0.
 
 Resolves the runtime from $HOME/NullAITech/jwt-inspector-guard or /opt/jwt-inspector-guard
 without overriding the caller's working directory (preserving relative file arguments).
@@ -15,7 +15,7 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 DEFAULT_PORT = int(os.environ.get("JWT_GUARD_PORT", os.environ.get("PORT", "8124")))
 
 
@@ -31,11 +31,14 @@ def _resolve_install_root() -> Optional[Path]:
     candidates = []
     if env_override:
         candidates.append(Path(env_override).expanduser())
+    here = Path(__file__).resolve()
     candidates.extend([
         Path(os.path.expanduser("~")) / "NullAITech" / "jwt-inspector-guard",
         Path("/opt/jwt-inspector-guard"),
-        Path(__file__).resolve().parent.parent,
+        here.parent.parent,
     ])
+    if len(here.parents) > 3:
+        candidates.append(here.parents[3] / "opt" / "jwt-inspector-guard")
     for cand in candidates:
         if (cand / "src" / "jwt_inspector_guard" / "cli.py").is_file():
             return cand

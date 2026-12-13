@@ -10,8 +10,8 @@
 
 [![Base](https://img.shields.io/badge/Debian%2013-Trixie%20%C2%B7%20Kernel%206.12-D70A53?style=flat-square)](https://www.debian.org)
 [![Desktop](https://img.shields.io/badge/KDE%20Plasma-6.3%20Wayland-1D99F3?style=flat-square)](https://kde.org/plasma-desktop/)
-[![Binaries](https://img.shields.io/badge/Chroot%20CLIs-440%20Binaries-D4AF37?style=flat-square)](#core-cli--daemon-architecture)
-[![Tests](https://img.shields.io/badge/Pytest-135%20Passing-15803D?style=flat-square)](#building--verifying-the-iso)
+[![Binaries](https://img.shields.io/badge/Chroot%20CLIs-444%20Binaries-D4AF37?style=flat-square)](#core-cli--daemon-architecture)
+[![Tests](https://img.shields.io/badge/Pytest-146%20Tests-15803D?style=flat-square)](#building--verifying-the-iso)
 [![License: MIT](https://img.shields.io/badge/License-MIT-101828?style=flat-square)](LICENSE)
 
 [Website](https://zothos.nullai.tech) &nbsp;&middot;&nbsp; [ISO Releases](https://github.com/NullAITech/zoth-os/releases) &nbsp;&middot;&nbsp; [Zoth Studio](https://zoth.nullai.tech) &nbsp;&middot;&nbsp; [Verify Signatures](docs/VERIFYING.md) &nbsp;&middot;&nbsp; [Security Scope](SECURITY.md)
@@ -22,9 +22,9 @@
 
 <table>
   <tr>
-    <td align="center" width="25%"><strong>440</strong><br /><sub>Prebuilt Chroot Binaries</sub></td>
+    <td align="center" width="25%"><strong>444</strong><br /><sub>Prebuilt Chroot Binaries</sub></td>
     <td align="center" width="25%"><strong>75+</strong><br /><sub>Kali &amp; Parrot Security Tools</sub></td>
-    <td align="center" width="25%"><strong>135</strong><br /><sub>Automated Hygiene Tests</sub></td>
+    <td align="center" width="25%"><strong>146</strong><br /><sub>Automated Hygiene Tests</sub></td>
     <td align="center" width="25%"><strong>x86_64</strong><br /><sub>Hybrid UEFI / BIOS Live ISO</sub></td>
   </tr>
 </table>
@@ -86,9 +86,9 @@
 
 ```mermaid
 flowchart TB
-    User["Operator (KDE Plasma 6.3 / Terminal)"] --> CLI["440 Chroot CLI Binaries (/usr/local/bin)"]
+    User["Operator (KDE Plasma 6.3 / Terminal)"] --> CLI["444 Chroot CLI Binaries (/usr/local/bin)"]
     CLI --> Agents["AI Agents<br/>agy · hermes · muse · aider · colab"]
-    CLI --> VPS["zoth-vps<br/>24/7 Off-Laptop VPS Control, SSH Tunnels & Ops"]
+    CLI --> VPS["zoth-vps v2.6<br/>24/7 VPS Doctor, Disk, CI-Heal & SSH Tunnels"]
     CLI --> Vault["zoth-vault (:8787)<br/>Argon2id + ChaCha20-Poly1305"]
     CLI --> Studio["Zoth Studio v2 (:3000)<br/>86 Loopback Workstations (:5173–:9995)"]
     CLI --> Sec["Security & Privacy<br/>Ghostmode · Tor · Nmap · Burp · Caido · Ghidra"]
@@ -99,8 +99,10 @@ flowchart TB
 
 ```bash
 zoth-vault status          # Unlock & inspect local Argon2id encrypted secrets vault
-zoth-vps status            # Inspect 24/7 remote VPS stack (Hermes, Docker, Stripe ops)
-zoth-vps tunnel            # Forward private VPS dashboards (Uptime Kuma, n8n, Webchat, Vault)
+zoth-vps doctor            # Run 20-point automated 24/7 VPS health, backup, CI & API check
+zoth-vps disk              # Unified local (zoth-disk-guard) + VPS storage, swap & journal audit
+zoth-vps tunnel            # Forward private VPS dashboards (Mission Control, Kuma, n8n, Webchat)
+zoth-test-fleet --all      # Run multi-repo test sweep & self-healing gate (zoth-test-heal)
 zoth-memory-vault recall   # Search past Hermes + AGY sessions & unfinished threads
 zoth-ghostmode on          # Enable Tor transparent routing & ephemeral MAC/hostname
 zoth-sandbox status        # Verify dual-boot /mnt/zoth-dev isolation, repos & chroot integrity
@@ -116,14 +118,14 @@ zothnet-tor-mode status    # Inspect 3/5-hop Sphinx mixnet, socks5h:// proxy & c
 Download the latest split or full ISO from [**GitHub Releases**](https://github.com/NullAITech/zoth-os/releases), rejoin parts if applicable, and verify checksums + Cosign signature (see [`docs/VERIFYING.md`](docs/VERIFYING.md)):
 
 ```bash
-sha256sum -c zothos-3.3-amd64.iso.sha256
+sha256sum -c zothos-3.4-amd64.iso.sha256
 ```
 
 ### 2. Flash to USB (`>= 16 GB`)
 
 ```bash
 lsblk -d -o NAME,MODEL,SIZE,TRAN      # Confirm exact target USB device (e.g. /dev/sdX)
-sudo dd if=zothos-3.3-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=zothos-3.4-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 Boot via UEFI, explore the Live Desktop (`toram` supported), or launch **Install ZothOS** (Calamares) for full-disk or dual-boot installation.
@@ -136,7 +138,7 @@ Boot via UEFI, explore the Live Desktop (`toram` supported), or launch **Install
 git clone https://github.com/NullAITech/zoth-os.git
 cd zoth-os
 
-# Run full hygiene, wrapper parity & security test suite (135 tests)
+# Run full hygiene, wrapper parity & security test suite (146 tests)
 pytest -q
 bash tools/scan-secrets.sh
 
@@ -151,12 +153,12 @@ sudo bash build/build-iso.sh
 zoth-os/
 ├── build/                 # build-iso.sh, pack-iso.sh, split-iso.sh, sign-release.sh
 ├── config/includes.chroot/
-│   ├── usr/local/bin/     # 440 verified ZothOS CLI binaries & wrappers
+│   ├── usr/local/bin/     # 444 verified ZothOS CLI binaries & wrappers
 │   └── etc/skel/          # Deterministic 4-folder KDE Plasma 6.3 desktop layout
 ├── docs/                  # VERIFYING.md, OPENSSF_BEST_PRACTICES.md, screenshots
 ├── installer/calamares/   # Calamares 24K UEFI/BIOS installer branding & modules
 ├── package-lists/         # Debian 13, Kali Rolling & Parrot Security package manifests
-└── tests/                 # 25 pytest files (135 hygiene, chroot & launcher checks)
+└── tests/                 # 26 pytest files (146 hygiene, chroot & launcher checks)
 ```
 
 - **Security & Trust:** [`SECURITY.md`](SECURITY.md) &middot; [`docs/VERIFYING.md`](docs/VERIFYING.md) &middot; [`REPRODUCIBLE_BUILDS.md`](REPRODUCIBLE_BUILDS.md) &middot; [`docs/DUALBOOT_SANDBOX.md`](docs/DUALBOOT_SANDBOX.md)

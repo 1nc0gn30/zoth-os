@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# zoth-vps — Sovereign 24/7 VPS Control CLI for ZothOS (v2.0)
+# zoth-vps — Sovereign 24/7 VPS Control CLI for ZothOS (v2.6)
 set -euo pipefail
 
 VPS_HOST="${ZOTH_VPS_HOST:-186.242.213.1}"
@@ -9,40 +9,44 @@ CMD="${1:-status}"
 
 usage() {
   cat <<'EOF'
-zoth-vps — Control your 24/7 Sovereign VPS (186.242.213.1)
+zoth-vps — Control your 24/7 Sovereign VPS (186.242.213.1) [v2.6]
 
 Usage:
-  zoth-vps doctor         Run 15-point automated VPS health, tuning, backup & Curbs API verification
-  zoth-vps status         Show VPS RAM/Disk, TCP BBR, systemd services, Docker stack & timers
-  zoth-vps summary        Instant executive brief: host, backups, 8 sites, PR merges, GPU packs & stream
-  zoth-vps telemetry      Print live Postgres/Redis host, API & tuning telemetry JSON
-  zoth-vps backup [run]   Show verified 6-hour hot backup status (or trigger immediate hot backup)
-  zoth-vps pr-audit       Run Track #11 Autonomous PR Auditor & Safe Auto-Merger (--dry-run supported)
-  zoth-vps ci-heal        Run Track #12 Autonomous CI Failure Trigger & Self-Healer (--dry-run / --repo supported)
-  zoth-vps util <path>    Query isolated Sovereign Utility API (:4110), e.g.:
-                            zoth-vps util "/api/util/site-audit?url=https://nullai.tech"
-                            zoth-vps util "/api/util/dns-ssl?domain=api.coastalcurb.com"
-  zoth-vps ssh            Open interactive shell as locked-down zoth user
-  zoth-vps tmux [name]    Attach or create persistent tmux session (default: work)
-  zoth-vps tunnel         Forward private VPS dashboards & Utility API to localhost:
-                            Mission Control v4 -> http://127.0.0.1:18790
-                            Utility API Hub    -> http://127.0.0.1:14110
-                            Stream HUD         -> http://127.0.0.1:18799
-                            Uptime Kuma        -> http://127.0.0.1:13001
-                            n8n                -> http://127.0.0.1:15678
-                            Hermes Chat        -> http://127.0.0.1:18788
-                            Memory Vault       -> http://127.0.0.1:18161
-  zoth-vps stripe-sync    Trigger live Coastal Curb Stripe payment reconciliation
-  zoth-vps watchdog       Run live 6-endpoint production health watchdog
-  zoth-vps digest         Send CoastalCurb + HatchVB executive digest email now
-  zoth-vps agents         Show live 24/7 autonomous VPS agent runs, PRs & queues
-  zoth-vps run-agent <t>  Trigger agent: readme|studio-qa|colab-gpu|pr-auditor|nullai-ops|nft-ops|x-poster|os-foundry|vr-builder|growth-ops
-  zoth-vps gpu-job <py>   Upload & run a Python script on Google Colab Tesla T4 GPU via VPS
-  zoth-vps sites          Run live 8-endpoint site-sentinel probe
-  zoth-vps stream <cmd>   Control 24/7 VPS X Live broadcast: start|stop|status|snapshot|skip|scene|say|heartbeat
-  zoth-vps build-iso      Start fresh ZothOS v3.4.0 ISO build on VPS inside tmux
-  zoth-vps tailscale      Print Tailscale status or login URL on VPS
-  zoth-vps --help         Show this help
+  zoth-vps doctor [--json]  Run 20-point VPS health, tuning, disk/swap/journal/thermal, CI healer & API check
+  zoth-vps disk [--json]    Show unified local (zoth-disk-guard) + VPS disk, swap, journal & cache health
+  zoth-vps health [--json]  Inspect live host resources: disk, inodes, swap, journald, thermal, load & alerts
+  zoth-vps alerts [N]       Show last N systemd unit alerts & resource threshold alerts (default: 10)
+  zoth-vps ci-status        Show Track #12 CI self-healer stats, timer status & recent heal receipts (--json)
+  zoth-vps status           Show VPS RAM/Disk, TCP BBR, systemd services, Docker stack & timers
+  zoth-vps summary          Instant executive brief: host, swap/journal, backups, 8 sites, PR merges, CI heals & stream
+  zoth-vps telemetry        Print live Postgres/Redis host, API & tuning telemetry JSON
+  zoth-vps backup [run]     Show verified 6-hour hot backup status (or trigger immediate hot backup)
+  zoth-vps pr-audit         Run Track #11 Autonomous PR Auditor & Safe Auto-Merger (--dry-run supported)
+  zoth-vps ci-heal          Run Track #12 Autonomous CI Failure Trigger & Self-Healer (--dry-run / --repo supported)
+  zoth-vps util <path>      Query isolated Sovereign Utility API (:4110), e.g.:
+                              zoth-vps util "/api/util/site-audit?url=https://nullai.tech"
+                              zoth-vps util "/api/util/dns-ssl?domain=api.coastalcurb.com"
+  zoth-vps ssh              Open interactive shell as locked-down zoth user
+  zoth-vps tmux [name]      Attach or create persistent tmux session (default: work)
+  zoth-vps tunnel           Forward private VPS dashboards & Utility API to localhost:
+                              Mission Control v4 -> http://127.0.0.1:18790
+                              Utility API Hub    -> http://127.0.0.1:14110
+                              Stream HUD         -> http://127.0.0.1:18799
+                              Uptime Kuma        -> http://127.0.0.1:13001
+                              n8n                -> http://127.0.0.1:15678
+                              Hermes Chat        -> http://127.0.0.1:18788
+                              Memory Vault       -> http://127.0.0.1:18161
+  zoth-vps stripe-sync      Trigger live Coastal Curb Stripe payment reconciliation
+  zoth-vps watchdog         Run live 6-endpoint production health watchdog
+  zoth-vps digest           Send CoastalCurb + HatchVB executive digest email now
+  zoth-vps agents           Show live 24/7 autonomous VPS agent runs, PRs & queues
+  zoth-vps run-agent <t>    Trigger agent: readme|studio-qa|colab-gpu|pr-auditor|nullai-ops|nft-ops|x-poster|os-foundry|vr-builder|growth-ops
+  zoth-vps gpu-job <py>     Upload & run a Python script on Google Colab Tesla T4 GPU via VPS
+  zoth-vps sites            Run live 8-endpoint site-sentinel probe
+  zoth-vps stream <cmd>     Control 24/7 VPS X Live broadcast: start|stop|status|snapshot|skip|scene|say|heartbeat
+  zoth-vps build-iso        Start fresh ZothOS v3.4.0 ISO build on VPS inside tmux
+  zoth-vps tailscale        Print Tailscale status or login URL on VPS
+  zoth-vps --help           Show this help
 EOF
 }
 
@@ -51,105 +55,433 @@ case "$CMD" in
     usage
     ;;
   doctor)
-    ssh "root@${VPS_HOST}" 'python3 - <<'\''PY'\''
-import json, pathlib, sqlite3, subprocess, time, urllib.request
+    JSON_MODE=0
+    [ "${2:-}" = "--json" ] && JSON_MODE=1
+    ssh "root@${VPS_HOST}" "JSON_MODE=${JSON_MODE} python3 - <<'PY'
+import glob, json, os, pathlib, re, sqlite3, subprocess, time, urllib.request
 
+json_mode = os.environ.get('JSON_MODE') == '1'
 checks = []
 def add(name, ok, detail):
-    checks.append((name, bool(ok), str(detail)))
+    checks.append({'name': name, 'ok': bool(ok), 'detail': str(detail)})
 
 # 1. TCP BBR + qdisc
-cc = pathlib.Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip()
-qd = pathlib.Path("/proc/sys/net/core/default_qdisc").read_text().strip()
-add("Kernel TCP BBR + fq", cc == "bbr" and qd == "fq", f"{cc} / {qd}")
+cc = pathlib.Path('/proc/sys/net/ipv4/tcp_congestion_control').read_text().strip()
+qd = pathlib.Path('/proc/sys/net/core/default_qdisc').read_text().strip()
+add('Kernel TCP BBR + fq', cc == 'bbr' and qd == 'fq', f'{cc} / {qd}')
 
 # 2. SSHD key-only hardening
-sshd_t = subprocess.check_output(["sshd", "-T"], text=True)
-pw_no = "passwordauthentication no" in sshd_t
-root_key = "permitrootlogin without-password" in sshd_t
-add("SSHD key-only auth", pw_no and root_key, f"pw_no={pw_no} root_key_only={root_key}")
+sshd_t = subprocess.check_output(['sshd', '-T'], text=True)
+pw_no = 'passwordauthentication no' in sshd_t
+root_key = 'permitrootlogin without-password' in sshd_t
+add('SSHD key-only auth', pw_no and root_key, f'pw_no={pw_no} root_key_only={root_key}')
 
 # 3. Avahi masked (no UDP 5353)
-ss_u = subprocess.check_output(["ss", "-ulnp"], text=True)
-add("No Avahi UDP 5353", ":5353 " not in ss_u, "clean" if ":5353 " not in ss_u else "port 5353 open")
+ss_u = subprocess.check_output(['ss', '-ulnp'], text=True)
+add('No Avahi UDP 5353', ':5353 ' not in ss_u, 'clean' if ':5353 ' not in ss_u else 'port 5353 open')
 
 # 4. Zero failed systemd units
-failed = [l for l in subprocess.check_output(["systemctl", "--failed", "--no-legend", "--plain"], text=True).splitlines() if l.strip()]
-add("Zero failed systemd units", len(failed) == 0, f"{len(failed)} failed")
+failed = [l for l in subprocess.check_output(['systemctl', '--failed', '--no-legend', '--plain'], text=True).splitlines() if l.strip()]
+add('Zero failed systemd units', len(failed) == 0, f'{len(failed)} failed')
 
 # 5-10. Core HTTP APIs (read-only health probes)
 def http_ok(url):
     t0 = time.monotonic()
     try:
         with urllib.request.urlopen(url, timeout=8) as r:
-            body = r.read().decode("utf-8", "ignore")
+            body = r.read().decode('utf-8', 'ignore')
             return r.status == 200, int((time.monotonic() - t0) * 1000), body
     except Exception as e:
         return False, int((time.monotonic() - t0) * 1000), str(e)
 
-ok, ms, body = http_ok("http://127.0.0.1:4101/health")
-up = json.loads(body).get("uptimeSec", 0) if ok and body.startswith("{") else 0
-add("CoastalCurb API (:4101)", ok, f"HTTP 200 {ms}ms uptime={up}s" if ok else body[:60])
+ok, ms, body = http_ok('http://127.0.0.1:4101/health')
+up = json.loads(body).get('uptimeSec', 0) if ok and body.startswith('{') else 0
+add('CoastalCurb API (:4101)', ok, f'HTTP 200 {ms}ms uptime={up}s' if ok else body[:60])
 
-ok, ms, body = http_ok("http://127.0.0.1:4102/health")
-up = json.loads(body).get("uptimeSec", 0) if ok and body.startswith("{") else 0
-add("HatchVB API (:4102)", ok, f"HTTP 200 {ms}ms uptime={up}s" if ok else body[:60])
+ok, ms, body = http_ok('http://127.0.0.1:4102/health')
+up = json.loads(body).get('uptimeSec', 0) if ok and body.startswith('{') else 0
+add('HatchVB API (:4102)', ok, f'HTTP 200 {ms}ms uptime={up}s' if ok else body[:60])
 
-ok, ms, body = http_ok("http://127.0.0.1:4110/health")
-add("Utility API Hub (:4110)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+ok, ms, body = http_ok('http://127.0.0.1:4110/health')
+add('Utility API Hub (:4110)', ok, f'HTTP 200 {ms}ms' if ok else body[:60])
 
-ok, ms, body = http_ok("http://127.0.0.1:8790/health")
-add("Mission Control v4 (:8790)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+ok, ms, body = http_ok('http://127.0.0.1:8790/health')
+add('Mission Control v4 (:8790)', ok, f'HTTP 200 {ms}ms' if ok else body[:60])
 
-ok, ms, body = http_ok("http://127.0.0.1:8799/")
-add("Broadcast HUD (:8799)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+ok, ms, body = http_ok('http://127.0.0.1:8799/')
+add('Broadcast HUD (:8799)', ok, f'HTTP 200 {ms}ms' if ok else body[:60])
 
-ok, ms, body = http_ok("http://127.0.0.1:8161/health")
-add("Memory Vault (:8161)", ok, f"HTTP 200 {ms}ms" if ok else body[:60])
+ok, ms, body = http_ok('http://127.0.0.1:8161/health')
+add('Memory Vault (:8161)', ok, f'HTTP 200 {ms}ms' if ok else body[:60])
 
 # 11. Docker stack 4/4
-d_names = subprocess.check_output(["docker", "ps", "--format", "{{.Names}}"], text=True).splitlines()
-add("Docker stack (4 containers)", len(d_names) >= 4, f"{len(d_names)} up: " + ",".join(sorted(d_names)))
+d_names = subprocess.check_output(['docker', 'ps', '--format', '{{.Names}}'], text=True).splitlines()
+add('Docker stack (4 containers)', len(d_names) >= 4, f'{len(d_names)} up: ' + ','.join(sorted(d_names)))
 
 # 12. Uptime Kuma monitors active & UP
-con = sqlite3.connect("file:/srv/zoth-stack/kuma-data/kuma.db?mode=ro", uri=True, timeout=10.0)
-mons = con.execute("SELECT m.id, (SELECT h.status FROM heartbeat h WHERE h.monitor_id=m.id ORDER BY h.id DESC LIMIT 1) FROM monitor m WHERE m.active=1").fetchall()
+con = sqlite3.connect('file:/srv/zoth-stack/kuma-data/kuma.db?mode=ro', uri=True, timeout=10.0)
+mons = con.execute('SELECT m.id, (SELECT h.status FROM heartbeat h WHERE h.monitor_id=m.id ORDER BY h.id DESC LIMIT 1) FROM monitor m WHERE m.active=1').fetchall()
 con.close()
 kuma_up = sum(1 for _, st in mons if st == 1)
-add("Uptime Kuma monitors UP", len(mons) >= 10 and kuma_up == len(mons), f"{kuma_up}/{len(mons)} UP")
+add('Uptime Kuma monitors UP', len(mons) >= 10 and kuma_up == len(mons), f'{kuma_up}/{len(mons)} UP')
 
 # 13. Postgres NVMe + telemetry warehouse
-pg = subprocess.check_output(["docker", "exec", "zoth-postgres", "psql", "-U", "zoth", "-d", "zoth_ops", "-tAc", "SELECT current_setting($$random_page_cost$$) || $$|$$ || (SELECT count(*) FROM zoth_telemetry.host_samples);"], text=True).strip()
-rpc, hrows = pg.split("|") if "|" in pg else ("?", "0")
-add("Postgres NVMe + Telemetry", rpc == "1.1" and int(hrows) >= 1, f"random_page_cost={rpc} host_samples={hrows}")
+pg = subprocess.check_output(['docker', 'exec', 'zoth-postgres', 'psql', '-U', 'zoth', '-d', 'zoth_ops', '-tAc', 'SELECT current_setting(\$\$random_page_cost\$\$) || \$\$|\$\$ || (SELECT count(*) FROM zoth_telemetry.host_samples);'], text=True).strip()
+rpc, hrows = pg.split('|') if '|' in pg else ('?', '0')
+add('Postgres NVMe + Telemetry', rpc == '1.1' and int(hrows) >= 1, f'random_page_cost={rpc} host_samples={hrows}')
 
 # 14. Redis LRU + telemetry cache
-env = dict(line.strip().split("=", 1) for line in pathlib.Path("/srv/zoth-stack/.env").read_text().splitlines() if "=" in line and not line.strip().startswith("#"))
-rpass = env.get("REDIS_PASSWORD", "").strip(chr(34) + chr(39))
-rkeys = subprocess.check_output(["docker", "exec", "zoth-redis", "redis-cli", "--no-auth-warning", "-a", rpass, "KEYS", "zoth:*"], text=True).splitlines()
-add("Redis live telemetry cache", "zoth:telemetry:latest" in rkeys, f"keys={len(rkeys)}")
+env = dict(line.strip().split('=', 1) for line in pathlib.Path('/srv/zoth-stack/.env').read_text().splitlines() if '=' in line and not line.strip().startswith('#'))
+rpass = env.get('REDIS_PASSWORD', '').strip(chr(34) + chr(39))
+rkeys = subprocess.check_output(['docker', 'exec', 'zoth-redis', 'redis-cli', '--no-auth-warning', '-a', rpass, 'KEYS', 'zoth:*'], text=True).splitlines()
+add('Redis live telemetry cache', 'zoth:telemetry:latest' in rkeys, f'keys={len(rkeys)}')
 
 # 15. Verified 6-hour hot backup fresh (<7h) & all items integrity_ok
-bkp = json.loads(pathlib.Path("/var/lib/zoth-backup-status.json").read_text())
-age_m = int((time.time() * 1000 - bkp.get("tsMs", 0)) / 60000)
-b_ok = bool(bkp.get("ok"))
-b_cnt = len(bkp.get("items", []))
-add("6h Verified Hot Backup", b_ok and age_m < 420, f"ok={b_ok} items={b_cnt} age={age_m}m")
+bkp = json.loads(pathlib.Path('/var/lib/zoth-backup-status.json').read_text())
+age_m = int((time.time() * 1000 - bkp.get('tsMs', 0)) / 60000)
+b_ok = bool(bkp.get('ok'))
+b_cnt = len(bkp.get('items', []))
+add('6h Verified Hot Backup', b_ok and age_m < 420, f'ok={b_ok} items={b_cnt} age={age_m}m')
 
-passed = sum(1 for _, ok, _ in checks if ok)
-print(f"=== ZOTH SOVEREIGN VPS DOCTOR ({passed}/{len(checks)} PASS) ===")
-for name, ok, detail in checks:
-    tag = "PASS" if ok else "FAIL"
-    print(f"  [{tag}] {name:28s} — {detail}")
+# 16. Disk & Inode headroom
+st = os.statvfs('/')
+disk_pct = round((1.0 - st.f_bavail / max(1, st.f_blocks)) * 100, 1)
+inode_pct = round((1.0 - st.f_favail / max(1, st.f_files)) * 100, 1)
+add('Disk & Inode headroom', disk_pct < 80.0 and inode_pct < 80.0, f'disk={disk_pct}% inodes={inode_pct}%')
+
+# 17. Swap & RAM headroom
+mem = {}
+for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
+    parts = line.split()
+    if len(parts) >= 2:
+        mem[parts[0].rstrip(':')] = int(parts[1]) // 1024
+ram_avail = mem.get('MemAvailable', 0)
+swap_tot = mem.get('SwapTotal', 0)
+swap_used = max(0, swap_tot - mem.get('SwapFree', 0))
+swap_pct = round((swap_used / swap_tot * 100), 1) if swap_tot > 0 else 0.0
+add('Swap & RAM headroom', ram_avail >= 4096 and swap_pct < 50.0, f'avail={ram_avail}MiB swap={swap_used}/{swap_tot}MiB ({swap_pct}%)')
+
+# 18. Journald cap & log rotation hygiene
+ju_raw = subprocess.check_output(['journalctl', '--disk-usage'], text=True).strip()
+m_ju = re.search(r'([0-9.]+)\s*([KMG])', ju_raw)
+ju_mb = 0.0
+if m_ju:
+    val, unit = float(m_ju.group(1)), m_ju.group(2)
+    ju_mb = val * 1024.0 if unit == 'G' else (val / 1024.0 if unit == 'K' else val)
+lr_ok = pathlib.Path('/etc/logrotate.d/zoth-ops').is_file()
+maint_t = subprocess.run(['systemctl', 'is-active', 'zoth-vps-maintenance.timer'], capture_output=True, text=True).stdout.strip()
+add('Journald cap & log hygiene', ju_mb < 450.0 and lr_ok and maint_t == 'active', f'journal={ju_mb:.1f}MiB maint_timer={maint_t} logrotate_cfg={lr_ok}')
+
+# 19. CPU Load & Thermal health
+load1 = float(pathlib.Path('/proc/loadavg').read_text().split()[0])
+nproc = os.cpu_count() or 1
+temps = []
+for p in glob.glob('/sys/class/thermal/thermal_zone*/temp') + glob.glob('/sys/class/hwmon/hwmon*/temp*_input'):
+    try:
+        v = int(pathlib.Path(p).read_text().strip())
+        if 0 < v < 150000:
+            temps.append(round(v / 1000.0, 1))
+    except Exception:
+        pass
+max_temp = max(temps) if temps else None
+temp_ok = True if max_temp is None else max_temp < 85.0
+temp_lbl = f'{max_temp}C' if max_temp is not None else 'virtual/no-sensor'
+add('CPU Load & Thermal', load1 < nproc * 2.0 and temp_ok, f'load1={load1:.2f}/{nproc}c temp={temp_lbl}')
+
+# 20. Track #12 CI Self-Healer timer + OnFailure alert
+ci_timer = subprocess.run(['systemctl', 'is-active', 'zoth-agent-ci-healer.timer'], capture_output=True, text=True).stdout.strip()
+ci_dropin = pathlib.Path('/etc/systemd/system/zoth-agent-ci-healer.service.d/10-tuning.conf').is_file()
+add('Track #12 CI Self-Healer', ci_timer == 'active' and ci_dropin, f'timer={ci_timer} alert_dropin={ci_dropin}')
+
+passed = sum(1 for c in checks if c['ok'])
+if json_mode:
+    print(json.dumps({'ok': passed == len(checks), 'passed': passed, 'total': len(checks), 'checks': checks}, indent=2))
+else:
+    print(f'=== ZOTH SOVEREIGN VPS DOCTOR ({passed}/{len(checks)} PASS) ===')
+    for c in checks:
+        tag = 'PASS' if c['ok'] else 'FAIL'
+        print(f\"  [{tag}] {c['name']:28s} — {c['detail']}\")
 raise SystemExit(0 if passed == len(checks) else 1)
-PY'
+PY"
+    ;;
+  disk)
+    JSON_MODE=0
+    [ "${2:-}" = "--json" ] && JSON_MODE=1
+    DISK_GUARD_BIN="$(command -v zoth-disk-guard 2>/dev/null || true)"
+    if [ -z "$DISK_GUARD_BIN" ] && [ -x "${HOME}/.local/bin/zoth-disk-guard" ]; then
+      DISK_GUARD_BIN="${HOME}/.local/bin/zoth-disk-guard"
+    elif [ -z "$DISK_GUARD_BIN" ] && [ -x /usr/local/bin/zoth-disk-guard ]; then
+      DISK_GUARD_BIN="/usr/local/bin/zoth-disk-guard"
+    fi
+    if [ -n "$DISK_GUARD_BIN" ]; then
+      LOCAL_JSON="$("$DISK_GUARD_BIN" --report --json 2>/dev/null || echo '{"ok":false,"error":"local_disk_guard_failed"}')"
+    else
+      LOCAL_JSON='{"ok":false,"error":"zoth-disk-guard_not_found"}'
+    fi
+    VPS_JSON="$(ssh -o ConnectTimeout=8 "root@${VPS_HOST}" "python3 - <<'PY'
+import json, os, pathlib, re, subprocess, time
+
+def stat_mount(mp):
+    if not os.path.exists(mp):
+        return {'path': mp, 'mounted': False, 'status': 'absent'}
+    st = os.statvfs(mp)
+    bs = st.f_frsize or st.f_bsize or 4096
+    total = st.f_blocks * bs
+    free = st.f_bfree * bs
+    avail = st.f_bavail * bs
+    used = max(0, total - free)
+    pct = round((used / max(1, used + avail)) * 100.0, 1)
+    ipct = round((1.0 - st.f_favail / max(1, st.f_files)) * 100.0, 1) if st.f_files else 0.0
+    status = 'critical' if (pct >= 90.0 or ipct >= 90.0) else ('warn' if (pct >= 80.0 or ipct >= 80.0) else 'ok')
+    return {
+        'path': mp,
+        'mounted': True,
+        'status': status,
+        'totalGb': round(total / (1024**3), 1),
+        'usedGb': round(used / (1024**3), 1),
+        'availGb': round(avail / (1024**3), 1),
+        'usedPct': pct,
+        'inodeUsedPct': ipct,
+    }
+
+mem = {}
+for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
+    p = line.split()
+    if len(p) >= 2 and p[1].isdigit():
+        mem[p[0].rstrip(':')] = int(p[1]) // 1024
+ram_tot = mem.get('MemTotal', 0)
+ram_avail = mem.get('MemAvailable', 0)
+ram_used = max(0, ram_tot - ram_avail)
+swap_tot = mem.get('SwapTotal', 0)
+swap_used = max(0, swap_tot - mem.get('SwapFree', 0))
+swap_pct = round((swap_used / swap_tot * 100.0), 1) if swap_tot else 0.0
+
+ju_raw = subprocess.check_output(['journalctl', '--disk-usage'], text=True).strip()
+m_ju = re.search(r'([0-9.]+)\s*([KMG])', ju_raw)
+ju_mb = 0.0
+if m_ju:
+    v, u = float(m_ju.group(1)), m_ju.group(2)
+    ju_mb = round(v * 1024.0 if u == 'G' else (v / 1024.0 if u == 'K' else v), 1)
+
+mounts = [stat_mount('/'), stat_mount('/tmp')]
+root_st = mounts[0].get('status', 'ok')
+overall = 'critical' if root_st == 'critical' else ('warn' if (root_st == 'warn' or swap_pct >= 50.0 or ju_mb >= 450.0) else 'ok')
+
+print(json.dumps({
+    'ok': True,
+    'host': os.uname().nodename,
+    'ts': int(time.time() * 1000),
+    'status': overall,
+    'mounts': mounts,
+    'memory': {
+        'ram': {'usedMb': ram_used, 'availMb': ram_avail, 'totalMb': ram_tot, 'usedPct': round(ram_used / max(1, ram_tot) * 100.0, 1)},
+        'swap': {'usedMb': swap_used, 'totalMb': swap_tot, 'usedPct': swap_pct},
+    },
+    'journalMb': ju_mb,
+}))
+PY" 2>/dev/null || echo '{"ok":false,"status":"warn","error":"vps_ssh_unreachable"}')"
+
+    LOCAL_JSON="$LOCAL_JSON" VPS_JSON="$VPS_JSON" JSON_MODE="$JSON_MODE" VPS_HOST="$VPS_HOST" python3 - <<'PY'
+import json, os, time
+
+local = json.loads(os.environ.get('LOCAL_JSON', '{}') or '{}')
+vps = json.loads(os.environ.get('VPS_JSON', '{}') or '{}')
+json_mode = os.environ.get('JSON_MODE') == '1'
+vps_host = os.environ.get('VPS_HOST', '186.242.213.1')
+
+rank = {'ok': 0, 'warn': 1, 'critical': 2}
+loc_st = local.get('status', 'warn' if not local.get('ok') else 'ok')
+vps_st = vps.get('status', 'warn' if not vps.get('ok') else 'ok')
+overall = loc_st if rank.get(loc_st, 1) >= rank.get(vps_st, 1) else vps_st
+
+payload = {
+    'ok': bool(local.get('ok')) and bool(vps.get('ok')),
+    'ts': int(time.time() * 1000),
+    'overallStatus': overall,
+    'vpsHost': vps_host,
+    'local': local,
+    'vps': vps,
+}
+if json_mode:
+    print(json.dumps(payload, indent=2))
+else:
+    print(f"=== ZOTH UNIFIED STORAGE & DISK HEALTH [{overall.upper()}] ===")
+    print(f"LOCAL WORKSTATION ({loc_st.upper()}):")
+    if local.get('ok'):
+        for m in local.get('mounts', []):
+            if not m.get('mounted'):
+                print(f"  {m['path']:14s}  NOT MOUNTED")
+            else:
+                print(f"  {m['path']:14s}  {m['usedGb']:5.1f} / {m['totalGb']:5.1f} GiB ({m['usedPct']:4.1f}%) | avail {m['availGb']:5.1f} GiB | inodes {m['inodeUsedPct']:4.1f}% [{m['status'].upper()}]")
+        lram = local.get('memory', {}).get('ram', {})
+        lsw = local.get('memory', {}).get('swap', {})
+        print(f"  RAM / Swap    : {lram.get('usedMb',0)}/{lram.get('totalMb',0)} MiB ({lram.get('availMb',0)} MiB avail) | Swap {lsw.get('usedMb',0)}/{lsw.get('totalMb',0)} MiB ({lsw.get('usedPct',0)}%)")
+        guards = local.get('activeGuards', {}).get('active', [])
+        summ = local.get('summary', {})
+        print(f"  Guards        : {', '.join(guards) if guards else 'none'}")
+        print(f"  Caches        : {summ.get('totalTargets',0)} detected ({summ.get('detectedCacheHuman','0 B')}) | {summ.get('eligibleTargets',0)} eligible ({summ.get('reclaimableHuman','0 B')}) | {summ.get('skippedTargets',0)} guarded")
+    else:
+        print(f"  error: {local.get('error', 'unknown')}")
+
+    print(f"SOVEREIGN VPS {vps_host} ({vps_st.upper()}):")
+    if vps.get('ok'):
+        for m in vps.get('mounts', []):
+            if not m.get('mounted'):
+                print(f"  {m['path']:14s}  NOT MOUNTED")
+            else:
+                print(f"  {m['path']:14s}  {m['usedGb']:5.1f} / {m['totalGb']:5.1f} GiB ({m['usedPct']:4.1f}%) | avail {m['availGb']:5.1f} GiB | inodes {m['inodeUsedPct']:4.1f}% [{m['status'].upper()}]")
+        vram = vps.get('memory', {}).get('ram', {})
+        vsw = vps.get('memory', {}).get('swap', {})
+        print(f"  RAM / Swap    : {vram.get('usedMb',0)}/{vram.get('totalMb',0)} MiB ({vram.get('availMb',0)} MiB avail) | Swap {vsw.get('usedMb',0)}/{vsw.get('totalMb',0)} MiB ({vsw.get('usedPct',0)}%)")
+        print(f"  Journald      : {vps.get('journalMb', 0)} MiB")
+    else:
+        print(f"  error: {vps.get('error', 'unreachable')}")
+    print("Tip: run 'zoth-disk-guard --dry-run' to preview safe cache cleanup.")
+PY
+    ;;
+  health)
+    JSON_MODE=0
+    [ "${2:-}" = "--json" ] && JSON_MODE=1
+    ssh "root@${VPS_HOST}" "JSON_MODE=${JSON_MODE} python3 - <<'PY'
+import glob, json, os, pathlib, re, subprocess, time
+
+json_mode = os.environ.get('JSON_MODE') == '1'
+st = os.statvfs('/')
+disk_tot_gb = round(st.f_blocks * st.f_frsize / (1024**3), 1)
+disk_used_gb = round((st.f_blocks - st.f_bfree) * st.f_frsize / (1024**3), 1)
+disk_pct = round((1.0 - st.f_bavail / max(1, st.f_blocks)) * 100, 1)
+inode_pct = round((1.0 - st.f_favail / max(1, st.f_files)) * 100, 1)
+
+mem = {}
+for line in pathlib.Path('/proc/meminfo').read_text().splitlines():
+    p = line.split()
+    if len(p) >= 2:
+        mem[p[0].rstrip(':')] = int(p[1]) // 1024
+ram_tot = mem.get('MemTotal', 0)
+ram_avail = mem.get('MemAvailable', 0)
+ram_used = max(0, ram_tot - ram_avail)
+swap_tot = mem.get('SwapTotal', 0)
+swap_used = max(0, swap_tot - mem.get('SwapFree', 0))
+swap_pct = round((swap_used / swap_tot * 100), 1) if swap_tot else 0.0
+
+load = [float(x) for x in pathlib.Path('/proc/loadavg').read_text().split()[:3]]
+nproc = os.cpu_count() or 1
+ju_raw = subprocess.check_output(['journalctl', '--disk-usage'], text=True).strip()
+m_ju = re.search(r'([0-9.]+)\s*([KMG])', ju_raw)
+ju_mb = 0.0
+if m_ju:
+    v, u = float(m_ju.group(1)), m_ju.group(2)
+    ju_mb = round(v * 1024.0 if u == 'G' else (v / 1024.0 if u == 'K' else v), 1)
+
+temps = []
+for p in glob.glob('/sys/class/thermal/thermal_zone*/temp') + glob.glob('/sys/class/hwmon/hwmon*/temp*_input'):
+    try:
+        v = int(pathlib.Path(p).read_text().strip())
+        if 0 < v < 150000:
+            temps.append(round(v / 1000.0, 1))
+    except Exception:
+        pass
+
+res_alerts = []
+rp = pathlib.Path('/var/lib/zoth-resource-alerts.jsonl')
+if rp.is_file():
+    for ln in rp.read_text(errors='ignore').splitlines()[-5:]:
+        try:
+            res_alerts.append(json.loads(ln))
+        except Exception:
+            pass
+
+payload = {
+    'ts': int(time.time() * 1000),
+    'cpus': nproc,
+    'load': load,
+    'ram': {'usedMb': ram_used, 'availMb': ram_avail, 'totalMb': ram_tot},
+    'swap': {'usedMb': swap_used, 'totalMb': swap_tot, 'usedPct': swap_pct},
+    'disk': {'usedGb': disk_used_gb, 'totalGb': disk_tot_gb, 'usedPct': disk_pct, 'inodeUsedPct': inode_pct},
+    'journalMb': ju_mb,
+    'thermalC': max(temps) if temps else None,
+    'logrotateZothOps': pathlib.Path('/etc/logrotate.d/zoth-ops').is_file(),
+    'recentResourceAlerts': res_alerts,
+}
+if json_mode:
+    print(json.dumps(payload, indent=2))
+else:
+    print('=== ZOTH SOVEREIGN VPS RESOURCE HEALTH (186.242.213.1) ===')
+    print(f\"  CPU/Load : {nproc} cores | load {load[0]:.2f} {load[1]:.2f} {load[2]:.2f} | thermal={payload['thermalC'] if payload['thermalC'] is not None else 'virtual/no-sensor'}\")
+    print(f'  RAM      : {ram_used} / {ram_tot} MiB used ({ram_avail} MiB avail)')
+    print(f'  Swap     : {swap_used} / {swap_tot} MiB ({swap_pct}%)')
+    print(f'  NVMe /   : {disk_used_gb} / {disk_tot_gb} GiB ({disk_pct}%) | inodes {inode_pct}%')
+    print(f\"  Journald : {ju_mb} MiB | logrotate_zoth_ops={payload['logrotateZothOps']}\")
+    print(f'  Alerts   : {len(res_alerts)} recent resource alerts')
+PY"
+    ;;
+  alerts)
+    LIMIT="${2:-10}"
+    ssh "${VPS_USER}@${VPS_HOST}" "LIMIT=${LIMIT} python3 - <<'PY'
+import json, os, pathlib
+lim = int(os.environ.get('LIMIT', '10'))
+for label, p in [('UNIT ALERTS', '/var/lib/zoth-unit-alerts.jsonl'), ('RESOURCE ALERTS', '/var/lib/zoth-resource-alerts.jsonl')]:
+    print(f'=== {label} (last {lim}) ===')
+    fp = pathlib.Path(p)
+    if not fp.is_file():
+        print('  (none)')
+        continue
+    lines = fp.read_text(errors='ignore').splitlines()[-lim:]
+    if not lines:
+        print('  (none)')
+    for ln in lines:
+        try:
+            d = json.loads(ln)
+            if 'unit' in d:
+                print(f\"  [{d.get('tsIso','?')}] {d.get('unit')} — {str(d.get('excerpt','')).splitlines()[-1][:100]}\")
+            else:
+                print(f\"  [{d.get('tsIso','?')}] {d.get('severity','WARN')} {','.join(d.get('alerts',[]))}\")
+        except Exception:
+            print(' ', ln[:120])
+PY"
+    ;;
+  ci-status)
+    JSON_MODE=0
+    [ "${2:-}" = "--json" ] && JSON_MODE=1
+    ssh "${VPS_USER}@${VPS_HOST}" "JSON_MODE=${JSON_MODE} python3 - <<'PY'
+import json, os, pathlib, sqlite3, subprocess
+json_mode = os.environ.get('JSON_MODE') == '1'
+db_path = pathlib.Path.home() / 'agents' / 'state.db'
+con = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=15.0)
+by_status = dict(con.execute('SELECT status, COUNT(*) FROM ci_heals GROUP BY status').fetchall())
+recent = [
+    dict(zip(['id','repo','workflow','run_id','engine','status','pr_url','summary','updated_at'], r))
+    for r in con.execute('SELECT id, repo_slug, workflow_name, run_id, engine, status, pr_url, summary, updated_at FROM ci_heals ORDER BY updated_at DESC LIMIT 10').fetchall()
+]
+last_runs = [
+    dict(zip(['id','status','summary','started_at','finished_at'], r))
+    for r in con.execute(\"SELECT id, status, summary, started_at, finished_at FROM runs WHERE track='ci-healer' ORDER BY id DESC LIMIT 5\").fetchall()
+]
+con.close()
+timer = subprocess.run(['systemctl', 'is-active', 'zoth-agent-ci-healer.timer'], capture_output=True, text=True).stdout.strip()
+payload = {'timer': timer, 'byStatus': by_status, 'recentHeals': recent, 'recentRuns': last_runs}
+if json_mode:
+    print(json.dumps(payload, indent=2))
+else:
+    print(f'=== TRACK #12 CI SELF-HEALER STATUS (timer={timer}) ===')
+    print(f'  Totals: {by_status or {\"none\": 0}}')
+    print('  Recent Sweeps:')
+    for r in last_runs:
+        print(f\"    #{r['id']} [{r['status']}] {r['summary']}\")
+    if recent:
+        print('  Recent Heal Attempts:')
+        for h in recent:
+            print(f\"    - {h['repo']:32s} [{h['status']:10s}] engine={h['engine']} {h['pr_url'] or h['summary'][:70]}\")
+PY"
     ;;
   status)
     ssh "root@${VPS_HOST}" '
       echo "=== SYSTEM ==="
       uptime
-      free -h | sed -n "1,2p"
+      free -h | sed -n "1,3p"
       df -h / | sed -n "1,2p"
+      df -ih / | sed -n "1,2p"
+      echo "Journal: $(journalctl --disk-usage 2>/dev/null | sed "s/.*take up //")"
       echo "TCP: $(cat /proc/sys/net/ipv4/tcp_congestion_control) | qdisc: $(cat /proc/sys/net/core/default_qdisc) | swappiness: $(cat /proc/sys/vm/swappiness)"
       echo "=== SERVICES ==="
       for s in coastalcurb-api hatchvb-api caddy zoth-utility-api zoth-hermes-gateway zoth-hermes-webchat zoth-memory-vault zoth-agent-dashboard zoth-vps-stream-hud zoth-vps-broadcaster tailscaled docker; do
@@ -243,15 +575,17 @@ PY'
     ;;
   summary)
     ssh "${VPS_USER}@${VPS_HOST}" 'python3 - <<'\''PY'\''
-import json, sqlite3, subprocess
+import json, os, sqlite3, subprocess
 from pathlib import Path
 up = subprocess.check_output(["uptime", "-p"], text=True).strip()
 load_s = " ".join(Path("/proc/loadavg").read_text().split()[:3])
 mem = subprocess.check_output("free -h | awk \"/Mem:/ {print \\$3\\\" / \\\"\\$2}\"", shell=True, text=True).strip()
+swap = subprocess.check_output("free -h | awk \"/Swap:/ {print \\$3\\\" / \\\"\\$2}\"", shell=True, text=True).strip()
 disk = subprocess.check_output("df -h / | awk \"NR==2 {print \\$3\\\" / \\\"\\$2\\\" (\\\"\\$5\\\")\\\"}\"", shell=True, text=True).strip()
+inodes = subprocess.check_output("df -ih / | awk \"NR==2 {print \\$5}\"", shell=True, text=True).strip()
 bbr = Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip().upper()
 print("=== SOVEREIGN VPS EXECUTIVE SUMMARY (186.242.213.1) ===")
-print(f"Host:   {up} | Load: {load_s} | RAM: {mem} | NVMe: {disk} | TCP: {bbr}")
+print(f"Host:   {up} | Load: {load_s} | RAM: {mem} | Swap: {swap} | NVMe: {disk} (inodes {inodes}) | TCP: {bbr}")
 bkp_p = Path("/var/lib/zoth-backup-status.json")
 if bkp_p.is_file():
     b = json.loads(bkp_p.read_text())
@@ -261,6 +595,16 @@ if bkp_p.is_file():
     b_cnt = b.get("snapshotCount", 0)
     b_len = len(b.get("items", []))
     print(f"Backup: {st_lbl} ({ok_n}/{b_len} verified @ {b_ts} · {b_cnt} snaps)")
+tel_p = Path("/var/lib/zoth-telemetry-latest.json")
+if tel_p.is_file():
+    t = json.loads(tel_p.read_text())
+    th = t.get("host", {})
+    if "journalMb" in th:
+        jmb = th.get("journalMb")
+        thc = th.get("thermalC")
+        th_lbl = f"{thc}C" if thc is not None else "virtual"
+        aal = len(th.get("activeAlerts", []))
+        print(f"Health: Journal {jmb} MiB | Thermal {th_lbl} | Resource Alerts: {aal}")
 db_path = Path.home().joinpath("agents", "state.db")
 con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15.0)
 cur = con.cursor()

@@ -3,9 +3,13 @@
 from pathlib import Path
 import subprocess
 
+import pytest
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "config" / "includes.chroot" / "usr" / "local" / "bin" / "zoth-ghost"
 UNIT = REPO / "config" / "includes.chroot" / "etc" / "systemd" / "system" / "zoth-ghost.service"
+LIVE_SCRIPT = Path("/usr/local/bin/zoth-ghost")
+LIVE_UNIT = Path("/etc/systemd/system/zoth-ghost.service")
 
 
 def test_script_passes_bash_syntax_check():
@@ -42,9 +46,13 @@ def test_unit_is_hardened_and_wired():
     assert "WantedBy=multi-user.target" in unit
 
 
+@pytest.mark.skipif(
+    not (LIVE_SCRIPT.is_file() and LIVE_UNIT.is_file()),
+    reason="no live zoth-ghost installed on this host",
+)
 def test_live_copies_match_repo():
-    assert SCRIPT.read_bytes() == Path("/usr/local/bin/zoth-ghost").read_bytes()
-    assert UNIT.read_bytes() == Path("/etc/systemd/system/zoth-ghost.service").read_bytes()
+    assert SCRIPT.read_bytes() == LIVE_SCRIPT.read_bytes()
+    assert UNIT.read_bytes() == LIVE_UNIT.read_bytes()
 
 
 def test_service_stays_inactive():

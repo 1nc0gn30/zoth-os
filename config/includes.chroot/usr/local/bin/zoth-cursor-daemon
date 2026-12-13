@@ -252,9 +252,24 @@ def run_kwin_mode():
     loop.run()
 
 def run_fallback_mode():
-    import tkinter
-    root = tkinter.Tk()
-    root.withdraw()
+    try:
+        import tkinter
+        root = tkinter.Tk()
+        root.withdraw()
+    except Exception as e:
+        sys.stderr.write(
+            f"[zoth-cursor-daemon] Headless fallback (no GUI/Tk display: {e}); serving HTTP telemetry only.\n"
+        )
+        stop_event = threading.Event()
+
+        def _handle_stop(signum, frame):
+            stop_event.set()
+
+        signal.signal(signal.SIGINT, _handle_stop)
+        signal.signal(signal.SIGTERM, _handle_stop)
+        while not stop_event.is_set():
+            stop_event.wait(1.0)
+        return
 
     last_x, last_y = -1, -1
     while True:

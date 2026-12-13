@@ -1,11 +1,38 @@
 from pathlib import Path
+import os
+import py_compile
 import re
+import shutil
 import subprocess
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN_DIR = ROOT / "config" / "includes.chroot" / "usr" / "local" / "bin"
 OPT_DIR = ROOT / "config" / "includes.chroot" / "opt"
 CATALOG_PATH = ROOT / "ZOTHOS_TOOLS_CATALOG.md"
+
+
+def _verify_systemd_unit(unit: Path, tmp_path: Path, home_exec_stubs: tuple[str, ...] = ()) -> None:
+    """Validate a systemd unit file hermetically (works headless without a user D-Bus session)."""
+    if shutil.which("systemd-analyze") is None:
+        pytest.skip("systemd-analyze not installed on this host")
+    fake_home = tmp_path / "systemd-home"
+    fake_home.mkdir(parents=True, exist_ok=True)
+    for rel in home_exec_stubs:
+        stub = fake_home / rel
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        stub.chmod(0o755)
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(fake_home)}
+    res = subprocess.run(
+        ["systemd-analyze", "verify", "--recursive-errors=no", str(unit)],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert res.returncode == 0, f"systemd-analyze verify failed for {unit.name}: {res.stderr}"
 
 TEXT_EXTENSIONS = {
     ".html",
@@ -84,7 +111,7 @@ def test_zero_paywall_or_depay_regressions_in_chroot_opt():
     assert not hits, f"Found paywall/DePay regressions in chroot opt/: {hits}"
 
 
-def test_hermes_gateway_chroot_systemd_unit_is_hardened_and_portable():
+def test_hermes_gateway_chroot_systemd_unit_is_hardened_and_portable(tmp_path):
     unit = ROOT / "config" / "includes.chroot" / "etc" / "systemd" / "user" / "hermes-gateway.service"
     assert unit.is_file(), f"Missing chroot user unit: {unit}"
     text = unit.read_text(encoding="utf-8")
@@ -104,13 +131,7 @@ def test_hermes_gateway_chroot_systemd_unit_is_hardened_and_portable():
     assert "SyslogIdentifier=hermes-gateway" in text
     assert "Documentation=https://github.com/1nc0gn30/hermes-zoth" in text
 
-    res = subprocess.run(
-        ["systemd-analyze", "--user", "verify", str(unit)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, f"systemd-analyze --user verify failed: {res.stderr}"
+    _verify_systemd_unit(unit, tmp_path, home_exec_stubs=(".hermes/hermes-agent/.hermes/bin/hermes",))
 
 
 def test_hermes_and_hermes_gateway_chroot_wrappers():
@@ -135,7 +156,7 @@ def test_hermes_and_hermes_gateway_chroot_wrappers():
     assert res_help.returncode == 0 and "hermes-gateway" in res_help.stdout, f"hermes-gateway --help failed: {res_help.stderr}"
 
 
-def test_hermes_webchat_chroot_unit_opt_and_cli_parity():
+def test_hermes_webchat_chroot_unit_opt_and_cli_parity(tmp_path):
     unit = ROOT / "config" / "includes.chroot" / "etc" / "systemd" / "user" / "zoth-webchat.service"
     assert unit.is_file(), f"Missing chroot user unit: {unit}"
     text = unit.read_text(encoding="utf-8")
@@ -153,13 +174,7 @@ def test_hermes_webchat_chroot_unit_opt_and_cli_parity():
     assert "SyslogIdentifier=zoth-webchat" in text
     assert "Documentation=https://github.com/1nc0gn30/hermes-webchat" in text
 
-    res = subprocess.run(
-        ["systemd-analyze", "--user", "verify", str(unit)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, f"systemd-analyze --user verify failed: {res.stderr}"
+    _verify_systemd_unit(unit, tmp_path)
 
     opt_dir = OPT_DIR / "hermes-webchat"
     assert opt_dir.is_dir(), f"Missing chroot opt dir: {opt_dir}"
@@ -215,7 +230,7 @@ def test_hexstrike_chroot_opt_electron_and_cli_parity():
     assert res_tui.returncode == 0 and "hexstrike-arsenal-tui" in res_tui.stdout, f"hexstrike-arsenal-tui --help failed: {res_tui.stderr}"
 
 
-def test_jwt_inspector_guard_chroot_opt_and_cli_parity():
+def test_jwt_inspector_guard_chroot_opt_and_cli_parity(tmp_path):
     opt_dir = OPT_DIR / "jwt-inspector-guard"
     assert opt_dir.is_dir(), f"Missing chroot opt dir: {opt_dir}"
     for req in ("server.py", "pyproject.toml", "LICENSE", "README.md"):
@@ -231,12 +246,20 @@ def test_jwt_inspector_guard_chroot_opt_and_cli_parity():
     jwt_bin = BIN_DIR / "jwt-inspector-guard"
     jwt_tui = BIN_DIR / "jwt-inspector-guard-tui"
     assert jwt_bin.is_file() and jwt_tui.is_file()
+    assert jwt_bin.read_bytes() == (opt_dir / "bin" / "jwt-inspector-guard").read_bytes()
+    assert jwt_tui.read_bytes() == (opt_dir / "bin" / "jwt-inspector-guard-tui").read_bytes()
     for p in (jwt_bin, jwt_tui):
         txt = p.read_text(encoding="utf-8")
         assert not re.search(r"/home/[a-zA-Z0-9._-]+", txt), f"Literal /home/ path in {p.name}"
-    res_cli = subprocess.run(["python3", str(jwt_bin), "--version"], capture_output=True, text=True, check=False)
+    env_chroot = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(tmp_path),
+        "JWT_INSPECTOR_GUARD_HOME": str(opt_dir),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    res_cli = subprocess.run(["python3", "-B", str(jwt_bin), "--version"], capture_output=True, text=True, env=env_chroot, check=False)
     assert res_cli.returncode == 0 and "2.7.0" in res_cli.stdout, f"jwt-inspector-guard --version failed: {res_cli.stderr}"
-    res_tui = subprocess.run(["python3", str(jwt_tui), "--status"], capture_output=True, text=True, check=False)
+    res_tui = subprocess.run(["python3", "-B", str(jwt_tui), "--status"], capture_output=True, text=True, env=env_chroot, check=False)
     assert res_tui.returncode == 0 and "2.7.0" in res_tui.stdout, f"jwt-inspector-guard-tui --status failed: {res_tui.stderr}"
 
     desktop = ROOT / "config" / "includes.chroot" / "usr" / "share" / "applications" / "jwt-inspector-guard.desktop"
@@ -267,7 +290,7 @@ def test_zoth_gdrive_backup_never_syncs_konsole_relay_secrets():
         )
 
 
-def test_konsole_relay_chroot_unit_opt_cli_and_vault_parity():
+def test_konsole_relay_chroot_unit_opt_cli_and_vault_parity(tmp_path):
     unit = ROOT / "config" / "includes.chroot" / "etc" / "systemd" / "user" / "konsole-relay.service"
     assert unit.is_file(), f"Missing chroot user unit: {unit}"
     text = unit.read_text(encoding="utf-8")
@@ -286,13 +309,7 @@ def test_konsole_relay_chroot_unit_opt_cli_and_vault_parity():
     assert "MemoryMax=128M" in text
     assert "CPUQuota=50%" in text
 
-    res = subprocess.run(
-        ["systemd-analyze", "--user", "verify", str(unit)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert res.returncode == 0, f"systemd-analyze --user verify failed: {res.stderr}"
+    _verify_systemd_unit(unit, tmp_path)
 
     opt_dir = OPT_DIR / "konsole-relay"
     assert opt_dir.is_dir(), f"Missing chroot opt dir: {opt_dir}"
@@ -755,6 +772,29 @@ def test_neuro_memory_daemon_chroot_security_bloat_and_parity():
         assert "2.9.0" in vtxt, f"Missing v2.9.0 in {rel}"
         assert "Neal Frazier Tech" in vtxt, f"Missing Neal Frazier Tech in {rel}"
         assert not re.search(r"/home/[a-zA-Z0-9._-]+", vtxt), f"Literal /home/ leak in {rel}"
+
+
+def test_zoth_vps_v26_and_disk_guard_chroot_hygiene(tmp_path):
+    vps_bin = BIN_DIR / "zoth-vps"
+    dg_bin = BIN_DIR / "zoth-disk-guard"
+    assert vps_bin.is_file() and os.access(vps_bin, os.X_OK)
+    assert dg_bin.is_file() and os.access(dg_bin, os.X_OK)
+
+    vps_txt = vps_bin.read_text(encoding="utf-8")
+    assert "(v2.6)" in vps_txt
+    assert not re.search(r"/home/[a-zA-Z0-9._-]+", vps_txt), "Literal /home/<user> path found in zoth-vps"
+    res_bash = subprocess.run(["bash", "-n", str(vps_bin)], capture_output=True, text=True, check=False)
+    assert res_bash.returncode == 0, f"bash -n failed for zoth-vps: {res_bash.stderr}"
+    res_help = subprocess.run([str(vps_bin), "--help"], capture_output=True, text=True, check=False)
+    assert res_help.returncode == 0
+    for cmd in ("doctor", "disk", "health", "alerts", "ci-status", "ci-heal"):
+        assert cmd in res_help.stdout, f"zoth-vps --help missing {cmd}"
+
+    dg_txt = dg_bin.read_text(encoding="utf-8")
+    assert not re.search(r"/home/[a-zA-Z0-9._-]+", dg_txt), "Literal /home/<user> path found in zoth-disk-guard"
+    py_compile.compile(str(dg_bin), cfile=str(tmp_path / "zoth_disk_guard.pyc"), doraise=True)
+    res_dg = subprocess.run(["python3", "-B", str(dg_bin), "--help"], capture_output=True, text=True, check=False)
+    assert res_dg.returncode == 0 and "zoth-disk-guard" in res_dg.stdout
 
 
 
