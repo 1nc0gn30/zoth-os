@@ -255,7 +255,7 @@ def test_cli_subprocess_modes_and_json_schema(tmp_path):
     for flag in ("--report", "--dry-run"):
         out = subprocess.check_output(
             [
-                str(LOCAL_GUARD),
+                str(REPO_GUARD),
                 flag,
                 "--json",
                 "--home",
