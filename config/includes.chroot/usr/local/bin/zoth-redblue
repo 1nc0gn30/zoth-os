@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+for cand in "$HOME/NullAITech/zoth-redblue-arena/bin/zoth-redblue" "/opt/zoth-redblue-arena/bin/zoth-redblue"; do
+  if [ -x "$cand" ]; then
+    exec node "$cand" "$@"
+  fi
+done
+echo "zoth-redblue: installation not found" >&2
+exit 1
