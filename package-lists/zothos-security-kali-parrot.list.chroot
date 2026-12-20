@@ -117,8 +117,9 @@ sliver
 beef-xss
 
 # ── Post-exploitation / C2 ──────────────────────────────────────────────────
-bloodhound
-neo4j
+# ZOTHOS-LOCALFIX: 'neo4j' (Kali) depends on openjdk-11-jre, which needs libxrender1 >= 1:0.9.13 and libxtst6 >= 2:1.2.6. The Debian pin keeps 1:0.9.12-1 and 2:1.2.5-1, and apt aborts the whole install. 'bloodhound' depends on that neo4j.
+#bloodhound
+#neo4j
 nishang
 # ZOTHOS-LOCALFIX: 'powershell-empire' (Kali rolling) needs newer libc/libstdc++/python3.14/Qt than Debian trixie - unsatisfiable
 #powershell-empire
