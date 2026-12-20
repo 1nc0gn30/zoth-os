@@ -318,7 +318,9 @@ opt/electron/
 config/includes.chroot/opt/Signal/
 config/includes.chroot/opt/Element/
 config/includes.chroot/opt/simplex-desktop/
-config/includes.chroot/opt/zoth-studio/
+config/includes.chroot/opt/zoth-studio/*
+config/includes.chroot/opt/zoth-studio/**/*
+!config/includes.chroot/opt/zoth-studio/launch.sh
 opt/zoth-studio/
 config/includes.chroot/opt/google/
 config/includes.chroot/opt/tor-browser/

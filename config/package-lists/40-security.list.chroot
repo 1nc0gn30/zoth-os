@@ -11,7 +11,8 @@ wafw00f
 #theharvester
 amass
 ffuf
-feroxbuster
+# ZOTHOS-LOCALFIX: 'feroxbuster' (Kali rolling 2.14.0) needs libc6 >= 2.43; Debian trixie pin keeps 2.41. ffuf, gobuster, and dirb stay.
+#feroxbuster
 nikto
 sqlmap
 # ZOTHOS-LOCALFIX: 'commix' (Kali rolling) needs newer libc/libstdc++/python3.14/Qt than Debian trixie - unsatisfiable

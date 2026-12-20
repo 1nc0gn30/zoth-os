@@ -175,6 +175,29 @@ cp -a "$PROJECT_DIR/config/includes.chroot/." config/includes.chroot/
 # Ensure all scripts inside /usr/local/bin have execution bit set
 chmod +x config/includes.chroot/usr/local/bin/* 2>/dev/null || true
 
+# Stage Zoth Studio into this workspace only. dist is hundreds of megabytes
+# and stays out of git. The committed launcher is launch.sh.
+STUDIO_SRC=""
+for candidate in "$PROJECT_DIR/../zoth-studio-v2" /mnt/zoth-dev/zoth-studio-v2; do
+    if [ -f "$candidate/dist/index.html" ] && [ -f "$candidate/server/serve.mjs" ]; then
+        STUDIO_SRC="$candidate"
+        break
+    fi
+done
+STUDIO_DEST="config/includes.chroot/opt/zoth-studio"
+mkdir -p "$STUDIO_DEST"
+if [ -n "$STUDIO_SRC" ]; then
+    rm -rf "$STUDIO_DEST/dist" "$STUDIO_DEST/server"
+    cp -a "$STUDIO_SRC/dist" "$STUDIO_DEST/dist"
+    cp -a "$STUDIO_SRC/server" "$STUDIO_DEST/server"
+    echo -e "${CYAN}[i] Staged Zoth Studio from ${STUDIO_SRC}${RESET}"
+else
+    echo -e "${YELLOW}[!] Zoth Studio dist/server not found. The desktop button falls back to /usr/local/bin/zoth-studio.${RESET}"
+fi
+if [ -f "$STUDIO_DEST/launch.sh" ]; then
+    chmod 755 "$STUDIO_DEST/launch.sh"
+fi
+
 # Add chroot post-install hook to configure default user and services
 mkdir -p config/hooks/normal
 cat <<'EOF' > config/hooks/normal/0000-install-initramfs.hook.chroot
