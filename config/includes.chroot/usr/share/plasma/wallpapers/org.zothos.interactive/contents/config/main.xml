@@ -4,7 +4,7 @@
   <kcfgfile name=""/>
   <group name="General">
     <entry name="realityMode" type="String">
-      <label>Active ZothOS Reality Mode (gold, ghost, matrix, incognito)</label>
+      <label>Active ZothOS reality (gold, ghost, matrix, incognito, orrery, eclipse, vault, marble, comet, temple, abyss, zodiac)</label>
       <default>gold</default>
     </entry>
     <entry name="MaxTilt" type="double">

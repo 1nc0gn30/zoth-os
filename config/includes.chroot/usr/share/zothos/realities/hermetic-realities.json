@@ -1,0 +1,299 @@
+{
+  "schema": "zothos/hermetic-reality/v1",
+  "realities": [
+    {
+      "id": "orrery",
+      "name": "Astrarium Orrery",
+      "scene": "orrery",
+      "cursorKind": "ring",
+      "glyph": "\u2609",
+      "blurb": "Brass planets turn on a stone night, with a degree ring that follows the cursor.",
+      "label": "ASTRARIUM ORRERY  \u00b7  BRASS PLANETS  \u00b7  DEGREE RING",
+      "charTag": "1NC0GN30 // ARMILLARY RIG",
+      "fontUi": "Liberation Serif",
+      "fontMono": "JetBrains Mono",
+      "cursorTheme": "Zoth-Azoth-Gold",
+      "gtkTheme": "Zoth-Azoth-Gold",
+      "scheme": "ZothOrrery",
+      "schemeName": "Zoth Astrarium Orrery",
+      "konsole": "Zoth-Orrery",
+      "sound": "orrery.wav",
+      "freqs": [
+        196.0,
+        294.0,
+        392.0
+      ],
+      "palette": {
+        "bg": "#100C07",
+        "surface": "#24180E",
+        "primary": "#D4B06A",
+        "secondary": "#8C6830",
+        "text": "#F3E6C8",
+        "accent": "#E8D0A0"
+      },
+      "primaryRgb": [
+        212,
+        176,
+        106
+      ]
+    },
+    {
+      "id": "eclipse",
+      "name": "Black Sun Eclipse",
+      "scene": "eclipse",
+      "cursorKind": "eclipse",
+      "glyph": "\u263e",
+      "blurb": "A dark disk and a silver corona. The cursor is a broken ring of daylight.",
+      "label": "BLACK SUN ECLIPSE  \u00b7  SILVER CORONA  \u00b7  OCCULTED DISK",
+      "charTag": "1NC0GN30 // CORONA RIG",
+      "fontUi": "DejaVu Serif",
+      "fontMono": "JetBrains Mono",
+      "cursorTheme": "Zoth-Hermetic",
+      "gtkTheme": "Zoth-Hermetic",
+      "scheme": "ZothEclipse",
+      "schemeName": "Zoth Black Sun Eclipse",
+      "konsole": "Zoth-Eclipse",
+      "sound": "eclipse.wav",
+      "freqs": [
+        55.0,
+        110.0,
+        1760.0
+      ],
+      "palette": {
+        "bg": "#07080C",
+        "surface": "#12141C",
+        "primary": "#C9D2DC",
+        "secondary": "#6E7A88",
+        "text": "#F4F7FB",
+        "accent": "#9BB4FF"
+      },
+      "primaryRgb": [
+        201,
+        210,
+        220
+      ]
+    },
+    {
+      "id": "vault",
+      "name": "Stellar Vault",
+      "scene": "vault",
+      "cursorKind": "cross",
+      "glyph": "\u2726",
+      "blurb": "An indigo chart room. Platinum ticks, and a cursor that is a surveyor's cross.",
+      "label": "STELLAR VAULT  \u00b7  INDIGO CHART  \u00b7  PLATINUM TICKS",
+      "charTag": "1NC0GN30 // CHART RIG",
+      "fontUi": "JetBrains Mono",
+      "fontMono": "JetBrains Mono",
+      "cursorTheme": "Zoth-Hermetic-Matrix",
+      "gtkTheme": "Zoth-Hermetic-Matrix",
+      "scheme": "ZothVault",
+      "schemeName": "Zoth Stellar Vault",
+      "konsole": "Zoth-Vault",
+      "sound": "vault.wav",
+      "freqs": [
+        174.0,
+        261.0,
+        349.0
+      ],
+      "palette": {
+        "bg": "#070814",
+        "surface": "#12142A",
+        "primary": "#8EA2FF",
+        "secondary": "#4C5CB5",
+        "text": "#E4E7F5",
+        "accent": "#D6DBFF"
+      },
+      "primaryRgb": [
+        142,
+        162,
+        255
+      ]
+    },
+    {
+      "id": "marble",
+      "name": "Parian Court",
+      "scene": "marble",
+      "cursorKind": "column",
+      "glyph": "\u2756",
+      "blurb": "A night court of warm stone. Fluted columns, oxidized bronze, and a quiet tap.",
+      "label": "PARIAN COURT  \u00b7  WARM STONE  \u00b7  FLUTED COLUMNS",
+      "charTag": "1NC0GN30 // COURT RIG",
+      "fontUi": "Liberation Serif",
+      "fontMono": "Liberation Mono",
+      "cursorTheme": "Zoth-Azoth-Gold",
+      "gtkTheme": "Zoth-Azoth-Gold",
+      "scheme": "ZothMarble",
+      "schemeName": "Zoth Parian Court",
+      "konsole": "Zoth-Marble",
+      "sound": "marble.wav",
+      "freqs": [
+        220.0,
+        330.0,
+        440.0
+      ],
+      "palette": {
+        "bg": "#1A1612",
+        "surface": "#2A241C",
+        "primary": "#E7D7C3",
+        "secondary": "#B08D57",
+        "text": "#F4EFE6",
+        "accent": "#C4A574"
+      },
+      "primaryRgb": [
+        231,
+        215,
+        195
+      ]
+    },
+    {
+      "id": "comet",
+      "name": "Comet Procession",
+      "scene": "comet",
+      "cursorKind": "comet",
+      "glyph": "\u2727",
+      "blurb": "Ice tails cross a violet dark. The cursor drags a short comet of its own.",
+      "label": "COMET PROCESSION  \u00b7  ICE TAILS  \u00b7  VIOLET DUST",
+      "charTag": "1NC0GN30 // PROCESSION RIG",
+      "fontUi": "JetBrains Mono",
+      "fontMono": "JetBrains Mono",
+      "cursorTheme": "Zoth-Hermetic",
+      "gtkTheme": "Zoth-Hermetic",
+      "scheme": "ZothComet",
+      "schemeName": "Zoth Comet Procession",
+      "konsole": "Zoth-Comet",
+      "sound": "comet.wav",
+      "freqs": [
+        523.0,
+        659.0,
+        784.0
+      ],
+      "palette": {
+        "bg": "#05070E",
+        "surface": "#101428",
+        "primary": "#9FE7FF",
+        "secondary": "#7A6CFF",
+        "text": "#E7F8FF",
+        "accent": "#C4B6FF"
+      },
+      "primaryRgb": [
+        159,
+        231,
+        255
+      ]
+    },
+    {
+      "id": "temple",
+      "name": "Lunar Temple",
+      "scene": "temple",
+      "cursorKind": "column",
+      "glyph": "\u263d",
+      "blurb": "Moon-silver columns and a lapis pediment. The cue is a single bell.",
+      "label": "LUNAR TEMPLE  \u00b7  MOON SILVER  \u00b7  LAPIS PEDIMENT",
+      "charTag": "1NC0GN30 // TEMPLE RIG",
+      "fontUi": "Liberation Serif",
+      "fontMono": "DejaVu Sans Mono",
+      "cursorTheme": "Zoth-Azoth-Gold",
+      "gtkTheme": "Zoth-Azoth-Gold",
+      "scheme": "ZothTemple",
+      "schemeName": "Zoth Lunar Temple",
+      "konsole": "Zoth-Temple",
+      "sound": "temple.wav",
+      "freqs": [
+        392.0,
+        494.0,
+        587.0
+      ],
+      "palette": {
+        "bg": "#0A1020",
+        "surface": "#152038",
+        "primary": "#E7EEF6",
+        "secondary": "#3D5A99",
+        "text": "#F4F7FB",
+        "accent": "#8EA6D8"
+      },
+      "primaryRgb": [
+        231,
+        238,
+        246
+      ]
+    },
+    {
+      "id": "abyss",
+      "name": "Abyssal Nave",
+      "scene": "abyss",
+      "cursorKind": "diamond",
+      "glyph": "\u2295",
+      "blurb": "A drowned nave in verdigris. Slow bands of water, and a low hull tone.",
+      "label": "ABYSSAL NAVE  \u00b7  VERDIGRIS  \u00b7  DROWNED COLUMNS",
+      "charTag": "1NC0GN30 // NAVE RIG",
+      "fontUi": "DejaVu Sans Mono",
+      "fontMono": "JetBrains Mono",
+      "cursorTheme": "Zoth-Ghost-NullAI",
+      "gtkTheme": "Zoth-Ghost-NullAI",
+      "scheme": "ZothAbyss",
+      "schemeName": "Zoth Abyssal Nave",
+      "konsole": "Zoth-Abyss",
+      "sound": "abyss.wav",
+      "freqs": [
+        49.0,
+        73.5,
+        98.0
+      ],
+      "palette": {
+        "bg": "#03110E",
+        "surface": "#07201A",
+        "primary": "#3DDC97",
+        "secondary": "#147A62",
+        "text": "#D5F5E8",
+        "accent": "#8FF0C8"
+      },
+      "primaryRgb": [
+        61,
+        220,
+        151
+      ]
+    },
+    {
+      "id": "zodiac",
+      "name": "Zodiac Armillary",
+      "scene": "zodiac",
+      "cursorKind": "ring",
+      "glyph": "\u2648",
+      "blurb": "Twelve houses on a copper ring, turning over a navy sky.",
+      "label": "ZODIAC ARMILLARY  \u00b7  TWELVE HOUSES  \u00b7  COPPER RING",
+      "charTag": "1NC0GN30 // HOUSE RIG",
+      "fontUi": "DejaVu Serif",
+      "fontMono": "JetBrains Mono",
+      "cursorTheme": "Zoth-Azoth-Gold",
+      "gtkTheme": "Zoth-Azoth-Gold",
+      "scheme": "ZothZodiac",
+      "schemeName": "Zoth Zodiac Armillary",
+      "konsole": "Zoth-Zodiac",
+      "sound": "zodiac.wav",
+      "freqs": [
+        247.0,
+        311.0,
+        370.0
+      ],
+      "palette": {
+        "bg": "#0C1224",
+        "surface": "#1A140E",
+        "primary": "#D4896A",
+        "secondary": "#8C4E38",
+        "text": "#F6E1D4",
+        "accent": "#F0C2A4"
+      },
+      "primaryRgb": [
+        212,
+        137,
+        106
+      ]
+    }
+  ],
+  "classics": [
+    "gold",
+    "ghost",
+    "matrix",
+    "incognito"
+  ]
+}

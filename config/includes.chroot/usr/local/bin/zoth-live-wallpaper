@@ -237,6 +237,10 @@ ${BOLD}COMMANDS:${RESET}
     ${GREEN}preview${RESET}                Open live wallpaper in standalone interactive window
     ${GREEN}help${RESET}, ${GREEN}-h${RESET}, ${GREEN}--help${RESET}      Show this manual
 
+${BOLD}DESKTOP REALITIES:${RESET}
+    The native Plasma wallpaper follows ${GREEN}zoth-mode${RESET}. Prompt a new one with
+    ${GREEN}zoth-reality ask${RESET}. This browser engine is a separate preview.
+
 ${BOLD}PRESET THEMES:${RESET}
     ${CYAN}matrix${RESET}                 Hermetic emerald phosphor digital rain & runes
     ${GOLD}gold${RESET}                   Azoth golden sanctum solar glyphs

@@ -59,6 +59,7 @@ apply_icons_and_cursors() {
     local icon_theme="breeze-dark"
     local cursor_theme="$1"
     local gtk_theme="$2"
+    local ui_font="${3:-Inter 10}"
 
     # Always ensure complete, non-broken icon suite for Plasma panel & desktop
     if command -v kwriteconfig6 >/dev/null 2>&1; then
@@ -76,7 +77,7 @@ apply_icons_and_cursors() {
 [Settings]
 gtk-theme-name=$gtk_theme
 gtk-icon-theme-name=$icon_theme
-gtk-font-name=Inter 10
+gtk-font-name=$ui_font
 gtk-cursor-theme-name=$cursor_theme
 gtk-application-prefer-dark-theme=1
 GEOF
@@ -161,7 +162,69 @@ play_cue() {
     local cue="$1"
     if [[ -f "$cue" ]] && command -v aplay >/dev/null 2>&1; then
         aplay -q "$cue" >/dev/null 2>&1 &
+    elif [[ -f "$cue" ]] && command -v pw-play >/dev/null 2>&1; then
+        pw-play "$cue" >/dev/null 2>&1 &
+    elif [[ -f "$cue" ]] && command -v paplay >/dev/null 2>&1; then
+        paplay "$cue" >/dev/null 2>&1 &
     fi
+}
+
+apply_font_faces() {
+    local ui="$1"
+    local mono="$2"
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file kdeglobals --group General --key font "${ui},11,-1,5,50,0,0,0,0,0" 2>/dev/null || true
+        kwriteconfig6 --file kdeglobals --group General --key fixed "${mono},10,-1,5,50,0,0,0,0,0" 2>/dev/null || true
+        kwriteconfig6 --file kdeglobals --group General --key menuFont "${ui},10,-1,5,50,0,0,0,0,0" 2>/dev/null || true
+        kwriteconfig6 --file kdeglobals --group General --key toolBarFont "${ui},10,-1,5,50,0,0,0,0,0" 2>/dev/null || true
+    fi
+}
+
+REALITY_BIN="$(dirname "$(readlink -f "$0")")/zoth-reality"
+
+apply_catalog_reality() {
+    local raw="$1"
+    local envf
+    envf=$(mktemp)
+    if ! python3 "$REALITY_BIN" env "$raw" >"$envf" 2>/dev/null; then
+        rm -f "$envf"
+        echo -e "${RED}[!] Unknown hermetic reality: ${raw}${RESET}"
+        return 1
+    fi
+    # Values are shlex-quoted by zoth-reality env.
+    # shellcheck disable=SC1090
+    source "$envf"
+    rm -f "$envf"
+
+    echo -e "${GOLD}${BOLD}[+] ENGAGING REALITY: ${Z_NAME}...${RESET}"
+    echo "$Z_ID" > "$CURRENT_MODE_FILE"
+    echo "$Z_ID" > "$STATE_FILE"
+    echo "$Z_ID" > "$LEGACY_STATE" 2>/dev/null || true
+    cat > "$ACTIVE_CHAR_FILE" << CJEOF
+{
+  "mode": "${Z_ID}",
+  "id": "${Z_ID}",
+  "name": "${Z_NAME}",
+  "title": "${Z_BLURB}",
+  "glyph": "${Z_GLYPH}",
+  "voice": "am_michael",
+  "color": "${Z_PRIMARY}"
+}
+CJEOF
+    apply_plasma_colorscheme "$Z_SCHEME"
+    apply_icons_and_cursors "$Z_CURSOR" "$Z_GTK" "${Z_FONT_UI} 11"
+    apply_font_faces "$Z_FONT_UI" "$Z_FONT_MONO"
+    apply_wallpaper "$WP_DIR/zoth-gold-master.jpg" "$Z_ID"
+    apply_konsole_profile "$Z_KONSOLE" "$Z_BG" "$Z_FG"
+    play_cue "$SOUND_DIR/$Z_SOUND"
+
+    echo -e "  ${AMBER}◈ Theme:${RESET}      ${Z_SCHEME} (${Z_NAME})"
+    echo -e "  ${AMBER}◈ Type:${RESET}       ${Z_FONT_UI} / ${Z_FONT_MONO}"
+    echo -e "  ${AMBER}◈ Cursor:${RESET}     ${Z_CURSOR} and a ${Z_ID} reticle on the desktop"
+    echo -e "  ${AMBER}◈ Terminal:${RESET}   ${Z_KONSOLE} (${Z_FG} on ${Z_BG})"
+    echo -e "  ${AMBER}◈ Cue:${RESET}        ${Z_SOUND}"
+    echo -e "  ${AMBER}◈ Wallpaper:${RESET}  org.zothos.interactive scene ${Z_ID}"
+    echo -e "${GOLD}${BOLD}[✓] REALITY TRANSFORM COMPLETE: ${Z_NAME}.${RESET}\n"
 }
 
 save_mode_and_character() {
@@ -238,13 +301,34 @@ if [[ -z "$MODE" ]]; then
     echo -e "  ${RED}[2] ghost     - NullAI Ghostmode Stealth (Crimson Void, Ghostbyte, Torus 3D)${RESET}"
     echo -e "  ${GREEN}[3] matrix    - Hermetic Matrix Emerald (Phosphor CRT, Lucy Oracle, Rain 3D)${RESET}"
     echo -e "  ${BLUE}[4] incognito - Covert Chameleon Disguise (Windows 11 Fluent, Chameleon 11)${RESET}"
+    echo -e "  ${AMBER}[5] orrery    - Astrarium Orrery (brass planets, degree ring)${RESET}"
+    echo -e "  ${AMBER}[6] eclipse   - Black Sun Eclipse (silver corona)${RESET}"
+    echo -e "  ${AMBER}[7] vault     - Stellar Vault (indigo chart, platinum ticks)${RESET}"
+    echo -e "  ${AMBER}[8] marble    - Parian Court (warm stone, fluted columns)${RESET}"
+    echo -e "  ${CYAN}[9] comet     - Comet Procession (ice tails, violet dust)${RESET}"
+    echo -e "  ${CYAN}[10] temple   - Lunar Temple (moon silver, lapis pediment)${RESET}"
+    echo -e "  ${CYAN}[11] abyss    - Abyssal Nave (verdigris, drowned columns)${RESET}"
+    echo -e "  ${CYAN}[12] zodiac   - Zodiac Armillary (twelve houses, copper ring)${RESET}"
+    echo -e "  ${GOLD}[p] prompt    - Describe a desktop. Local keywords, then Ollama on 127.0.0.1 if needed.${RESET}"
     echo -e "  ${CYAN}[t] toggle    - Instant Toggle (Default Gold <-> Ghostmode Stealth)${RESET}\n"
-    read -rp "Select Reality Mode [1-4, t]: " choice
+    read -rp "Select Reality Mode [1-12, p, t]: " choice
     case "$choice" in
         1|gold|24k|24k-gold|default|sanctum) MODE="gold" ;;
         2|ghost|ghostmode|stealth|amnesic) MODE="ghost" ;;
         3|matrix|hacker|green) MODE="matrix" ;;
         4|incognito|win11|windows|fluent|undercover) MODE="incognito" ;;
+        5|orrery|astrarium|clockwork) MODE="orrery" ;;
+        6|eclipse|black-sun|blacksun) MODE="eclipse" ;;
+        7|vault|starchart|star-chart) MODE="vault" ;;
+        8|marble|parian) MODE="marble" ;;
+        9|comet|procession) MODE="comet" ;;
+        10|temple|lunar|selene) MODE="temple" ;;
+        11|abyss|nave|verdigris) MODE="abyss" ;;
+        12|zodiac|armillary) MODE="zodiac" ;;
+        p|prompt)
+            read -rp "Describe the desktop: " sentence
+            exec "$REALITY_BIN" prompt "$sentence"
+            ;;
         t|toggle|"")
             if [[ "$CUR" == "ghost" ]]; then MODE="gold"; else MODE="ghost"; fi
             ;;
@@ -330,6 +414,10 @@ case "$MODE" in
         echo -e "${BLUE}${BOLD}[✓] REALITY TRANSFORM COMPLETE: Covert Chameleon Engaged.${RESET}\n"
         ;;
 
+    orrery|astrarium|clockwork|eclipse|black-sun|blacksun|vault|starchart|star-chart|marble|parian|comet|procession|temple|lunar|selene|abyss|nave|verdigris|zodiac|armillary)
+        apply_catalog_reality "$MODE" || exit 1
+        ;;
+
     status)
         echo "$(get_current_mode)"
         ;;
@@ -349,7 +437,8 @@ case "$MODE" in
 
     *)
         echo -e "${RED}[!] Unknown mode: $MODE${RESET}"
-        echo -e "Usage: zoth-mode [gold | ghost | matrix | incognito | toggle | status | bot | wallpaper]"
+        echo -e "Usage: zoth-mode [gold | ghost | matrix | incognito | orrery | eclipse | vault | marble | comet | temple | abyss | zodiac | toggle | status | bot | wallpaper]"
+        echo -e "       zoth-reality prompt \"a lunar temple of silver and lapis\""
         exit 1
         ;;
 esac

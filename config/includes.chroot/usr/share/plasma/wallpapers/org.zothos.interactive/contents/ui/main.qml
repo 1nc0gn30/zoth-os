@@ -164,7 +164,185 @@ WallpaperItem {
             charLow: [18, 52, 98],
             charRim: [132, 238, 255],
             facetLUT: ["#07142b", "#0d254d", "#163f7d", "#2160b5", "#3285eb", "#5ca8ff", "#a6d4ff", "#f5faff"]
+        },
+        // Hermetic space realities. Generated from hermetic_realities.py.
+        "orrery": {
+            id: "orrery",
+            scene: "orrery",
+            cursorKind: "ring",
+            label: "ASTRARIUM ORRERY  ·  BRASS PLANETS  ·  DEGREE RING",
+            charTag: "1NC0GN30 // ARMILLARY RIG",
+            bgTop: [8, 6, 3],
+            bgMid: [28, 18, 8],
+            bgBot: [6, 4, 2],
+            nebulaA: [212, 176, 106],
+            nebulaB: [232, 208, 160],
+            primary: [212, 176, 106],
+            secondary: [140, 104, 48],
+            specular: [255, 244, 220],
+            shadow: [32, 22, 10],
+            accent: [232, 208, 160],
+            charHigh: [255, 236, 200],
+            charMid: [196, 150, 72],
+            charLow: [72, 48, 18],
+            charRim: [255, 220, 160],
+            facetLUT: ["#0e0903", "#483012", "#5c4426", "#c49648", "#dcae60", "#d4b06a", "#ffecc8", "#fff4dc"]
+        },
+        "eclipse": {
+            id: "eclipse",
+            scene: "eclipse",
+            cursorKind: "eclipse",
+            label: "BLACK SUN ECLIPSE  ·  SILVER CORONA  ·  OCCULTED DISK",
+            charTag: "1NC0GN30 // CORONA RIG",
+            bgTop: [4, 5, 10],
+            bgMid: [12, 14, 22],
+            bgBot: [3, 3, 6],
+            nebulaA: [201, 210, 220],
+            nebulaB: [120, 150, 255],
+            primary: [201, 210, 220],
+            secondary: [110, 122, 136],
+            specular: [255, 255, 255],
+            shadow: [8, 10, 18],
+            accent: [155, 180, 255],
+            charHigh: [255, 255, 255],
+            charMid: [180, 196, 214],
+            charLow: [28, 34, 48],
+            charRim: [155, 180, 255],
+            facetLUT: ["#050609", "#1c2230", "#303644", "#b4c4d6", "#ccdcee", "#c9d2dc", "#ffffff", "#ffffff"]
+        },
+        "vault": {
+            id: "vault",
+            scene: "vault",
+            cursorKind: "cross",
+            label: "STELLAR VAULT  ·  INDIGO CHART  ·  PLATINUM TICKS",
+            charTag: "1NC0GN30 // CHART RIG",
+            bgTop: [5, 6, 16],
+            bgMid: [14, 16, 40],
+            bgBot: [4, 4, 12],
+            nebulaA: [142, 162, 255],
+            nebulaB: [214, 219, 255],
+            primary: [142, 162, 255],
+            secondary: [76, 92, 181],
+            specular: [247, 248, 255],
+            shadow: [10, 12, 28],
+            accent: [214, 219, 255],
+            charHigh: [236, 240, 255],
+            charMid: [126, 146, 240],
+            charLow: [24, 28, 64],
+            charRim: [200, 210, 255],
+            facetLUT: ["#04050c", "#181c40", "#2c3054", "#7e92f0", "#96aaff", "#8ea2ff", "#ecf0ff", "#f7f8ff"]
+        },
+        "marble": {
+            id: "marble",
+            scene: "marble",
+            cursorKind: "column",
+            label: "PARIAN COURT  ·  WARM STONE  ·  FLUTED COLUMNS",
+            charTag: "1NC0GN30 // COURT RIG",
+            bgTop: [22, 18, 14],
+            bgMid: [42, 34, 26],
+            bgBot: [14, 11, 8],
+            nebulaA: [231, 215, 195],
+            nebulaB: [176, 141, 87],
+            primary: [231, 215, 195],
+            secondary: [176, 141, 87],
+            specular: [255, 248, 239],
+            shadow: [28, 22, 16],
+            accent: [196, 165, 116],
+            charHigh: [255, 246, 234],
+            charMid: [214, 186, 150],
+            charLow: [62, 48, 32],
+            charRim: [196, 165, 116],
+            facetLUT: ["#0c0906", "#3e3020", "#524434", "#d6ba96", "#eed2ae", "#e7d7c3", "#fff6ea", "#fff8ef"]
+        },
+        "comet": {
+            id: "comet",
+            scene: "comet",
+            cursorKind: "comet",
+            label: "COMET PROCESSION  ·  ICE TAILS  ·  VIOLET DUST",
+            charTag: "1NC0GN30 // PROCESSION RIG",
+            bgTop: [3, 6, 14],
+            bgMid: [12, 16, 40],
+            bgBot: [4, 4, 10],
+            nebulaA: [159, 231, 255],
+            nebulaB: [122, 108, 255],
+            primary: [159, 231, 255],
+            secondary: [122, 108, 255],
+            specular: [255, 255, 255],
+            shadow: [8, 10, 24],
+            accent: [196, 182, 255],
+            charHigh: [230, 250, 255],
+            charMid: [120, 200, 235],
+            charLow: [18, 24, 58],
+            charRim: [180, 160, 255],
+            facetLUT: ["#03040b", "#12183a", "#262c4e", "#78c8eb", "#90e0ff", "#9fe7ff", "#e6faff", "#ffffff"]
+        },
+        "temple": {
+            id: "temple",
+            scene: "temple",
+            cursorKind: "column",
+            label: "LUNAR TEMPLE  ·  MOON SILVER  ·  LAPIS PEDIMENT",
+            charTag: "1NC0GN30 // TEMPLE RIG",
+            bgTop: [8, 12, 24],
+            bgMid: [16, 28, 52],
+            bgBot: [6, 8, 16],
+            nebulaA: [231, 238, 246],
+            nebulaB: [61, 90, 153],
+            primary: [231, 238, 246],
+            secondary: [61, 90, 153],
+            specular: [255, 255, 255],
+            shadow: [8, 14, 28],
+            accent: [142, 166, 216],
+            charHigh: [248, 250, 255],
+            charMid: [168, 188, 220],
+            charLow: [20, 32, 58],
+            charRim: [142, 166, 216],
+            facetLUT: ["#04060b", "#14203a", "#28344e", "#a8bcdc", "#c0d4f4", "#e7eef6", "#f8faff", "#ffffff"]
+        },
+        "abyss": {
+            id: "abyss",
+            scene: "abyss",
+            cursorKind: "diamond",
+            label: "ABYSSAL NAVE  ·  VERDIGRIS  ·  DROWNED COLUMNS",
+            charTag: "1NC0GN30 // NAVE RIG",
+            bgTop: [2, 10, 8],
+            bgMid: [6, 28, 22],
+            bgBot: [1, 6, 5],
+            nebulaA: [61, 220, 151],
+            nebulaB: [20, 122, 98],
+            primary: [61, 220, 151],
+            secondary: [20, 122, 98],
+            specular: [239, 255, 246],
+            shadow: [2, 16, 12],
+            accent: [143, 240, 200],
+            charHigh: [214, 255, 236],
+            charMid: [40, 190, 130],
+            charLow: [6, 42, 32],
+            charRim: [143, 240, 200],
+            facetLUT: ["#010806", "#062a20", "#1a3e34", "#28be82", "#40d69a", "#3ddc97", "#d6ffec", "#effff6"]
+        },
+        "zodiac": {
+            id: "zodiac",
+            scene: "zodiac",
+            cursorKind: "ring",
+            label: "ZODIAC ARMILLARY  ·  TWELVE HOUSES  ·  COPPER RING",
+            charTag: "1NC0GN30 // HOUSE RIG",
+            bgTop: [8, 12, 28],
+            bgMid: [22, 16, 14],
+            bgBot: [6, 8, 16],
+            nebulaA: [212, 137, 106],
+            nebulaB: [240, 194, 164],
+            primary: [212, 137, 106],
+            secondary: [140, 78, 56],
+            specular: [255, 241, 230],
+            shadow: [16, 10, 8],
+            accent: [240, 194, 164],
+            charHigh: [255, 228, 210],
+            charMid: [196, 112, 78],
+            charLow: [48, 24, 16],
+            charRim: [240, 180, 140],
+            facetLUT: ["#090403", "#301810", "#442c24", "#c4704e", "#dc8866", "#d4896a", "#ffe4d2", "#fff1e6"]
         }
+
     })
 
     function normalizeMode(raw) {
@@ -173,6 +351,15 @@ WallpaperItem {
         if (s === "ghost" || s === "ghostmode" || s === "stealth" || s === "amnesic") return "ghost";
         if (s === "matrix" || s === "hacker" || s === "green") return "matrix";
         if (s === "incognito" || s === "win11" || s === "windows" || s === "fluent" || s === "undercover") return "incognito";
+        if (s === "orrery" || s === "astrarium" || s === "clockwork") return "orrery";
+        if (s === "eclipse" || s === "black-sun" || s === "blacksun") return "eclipse";
+        if (s === "vault" || s === "starchart" || s === "star-chart") return "vault";
+        if (s === "marble" || s === "parian") return "marble";
+        if (s === "comet" || s === "procession") return "comet";
+        if (s === "temple" || s === "lunar" || s === "selene") return "temple";
+        if (s === "abyss" || s === "nave" || s === "verdigris") return "abyss";
+        if (s === "zodiac" || s === "armillary") return "zodiac";
+        if (root.modeProfiles[s]) return s;
         return "gold";
     }
 
@@ -189,6 +376,152 @@ WallpaperItem {
             var cy = root.height > 0 ? root.height * 0.452 : 488;
             root.spawnShockwave(cx, cy, 1.15);
             backdropCanvas.requestPaint();
+        }
+    }
+
+    // Eight hermetic scenes. The four original realities keep their own passes.
+    function paintHermeticScene(ctx, pal, sc, t, mx, my, W, H, cx, cy) {
+        var prof = root.modeProfiles[root.currentMode] || root.modeProfiles["gold"];
+        var scene = prof.scene || "orrery";
+        if (scene === "eclipse") {
+            ctx.fillStyle = "rgba(0,0,0,0.72)";
+            ctx.beginPath();
+            ctx.arc(cx, cy, 78 * sc, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.lineWidth = 1.2 * sc;
+            for (var ray = 0; ray < 28; ray++) {
+                var ang = ray * (Math.PI * 2 / 28) + t * 0.08;
+                var inner = (96 + (ray % 4) * 6) * sc;
+                var outer = inner + (28 + (ray % 5) * 14) * sc;
+                ctx.strokeStyle = root.rgbaArr(pal.specular, 0.15 + (ray % 3) * 0.08);
+                ctx.beginPath();
+                ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
+                ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);
+                ctx.stroke();
+            }
+        } else if (scene === "vault") {
+            ctx.lineWidth = 0.8 * sc;
+            ctx.strokeStyle = root.rgbaArr(pal.primary, 0.14);
+            ctx.beginPath();
+            for (var gx = 1; gx <= 8; gx++) {
+                var x = W * (0.18 + gx * 0.08);
+                ctx.moveTo(x, H * 0.16);
+                ctx.lineTo(cx + (x - cx) * 0.35, cy);
+            }
+            for (var gy = 0; gy < 6; gy++) {
+                var y = H * (0.18 + gy * 0.1);
+                ctx.moveTo(W * 0.16, y);
+                ctx.lineTo(W * 0.84, y + (cy - y) * 0.15);
+            }
+            ctx.stroke();
+            ctx.fillStyle = pal.cssSpecular;
+            for (var star = 0; star < 18; star++) {
+                var sx = W * (0.2 + ((star * 47) % 100) / 140);
+                var sy = H * (0.16 + ((star * 29) % 70) / 120);
+                var tw = 0.4 + 0.6 * Math.sin(t * 1.4 + star);
+                if (tw > 0.45) ctx.fillRect(sx, sy, 2.2 * sc, 2.2 * sc);
+            }
+        } else if (scene === "marble") {
+            ctx.strokeStyle = root.rgbaArr(pal.primary, 0.28);
+            ctx.lineWidth = 1.3 * sc;
+            for (var col = 0; col < 7; col++) {
+                var bx = W * (0.22 + col * 0.09);
+                ctx.beginPath();
+                ctx.moveTo(bx, H * 0.78);
+                ctx.lineTo(bx, H * 0.34);
+                ctx.moveTo(bx + 7 * sc, H * 0.78);
+                ctx.lineTo(bx + 7 * sc, H * 0.34);
+                ctx.moveTo(bx - 4 * sc, H * 0.33);
+                ctx.lineTo(bx + 12 * sc, H * 0.33);
+                ctx.stroke();
+            }
+            ctx.strokeStyle = root.rgbaArr(pal.secondary, 0.45);
+            ctx.beginPath();
+            ctx.moveTo(W * 0.18, H * 0.3);
+            ctx.lineTo(W * 0.82, H * 0.3);
+            ctx.stroke();
+        } else if (scene === "comet") {
+            for (var tail = 0; tail < 5; tail++) {
+                var headU = (t * (0.08 + tail * 0.015) + tail * 0.17) % 1.0;
+                var hx = W * (0.08 + headU * 0.9);
+                var hy = H * (0.18 + tail * 0.12) + Math.sin(t + tail) * 12 * sc;
+                var pull = Math.abs(hx - mx) < 180 * sc ? (my - hy) * 0.08 : 0;
+                ctx.strokeStyle = root.rgbaArr(tail % 2 === 0 ? pal.primary : pal.accent, 0.45);
+                ctx.lineWidth = 1.4 * sc;
+                ctx.beginPath();
+                ctx.moveTo(hx - 90 * sc, hy - 18 * sc);
+                ctx.lineTo(hx, hy + pull);
+                ctx.stroke();
+                ctx.fillStyle = pal.cssSpecular;
+                ctx.fillRect(hx - 2 * sc, hy + pull - 2 * sc, 4 * sc, 4 * sc);
+            }
+        } else if (scene === "temple") {
+            ctx.strokeStyle = root.rgbaArr(pal.primary, 0.34);
+            ctx.lineWidth = 1.4 * sc;
+            ctx.beginPath();
+            ctx.moveTo(cx - 150 * sc, cy + 40 * sc);
+            ctx.lineTo(cx, cy - 70 * sc);
+            ctx.lineTo(cx + 150 * sc, cy + 40 * sc);
+            ctx.stroke();
+            ctx.fillStyle = root.rgbaArr(pal.specular, 0.85);
+            ctx.beginPath();
+            ctx.arc(cx, cy - 96 * sc, 16 * sc, 0, Math.PI * 2);
+            ctx.fill();
+            for (var pillar = -2; pillar <= 2; pillar++) {
+                var px = cx + pillar * 58 * sc;
+                ctx.strokeStyle = root.rgbaArr(pal.secondary, 0.55);
+                ctx.beginPath();
+                ctx.moveTo(px, cy + 120 * sc);
+                ctx.lineTo(px, cy + 36 * sc);
+                ctx.stroke();
+            }
+        } else if (scene === "abyss") {
+            for (var band = 0; band < 4; band++) {
+                ctx.strokeStyle = root.rgbaArr(pal.primary, 0.16 + band * 0.04);
+                ctx.lineWidth = (2.4 - band * 0.3) * sc;
+                ctx.beginPath();
+                var base = H * (0.42 + band * 0.1);
+                for (var step = 0; step <= 18; step++) {
+                    var u = step / 18;
+                    var x = u * W;
+                    var y = base + Math.sin(u * 6.2 + t * (0.35 + band * 0.08)) * (18 + band * 6) * sc;
+                    if (step === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+            }
+        } else if (scene === "zodiac") {
+            ctx.strokeStyle = root.rgbaArr(pal.primary, 0.4);
+            ctx.lineWidth = 1.3 * sc;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 168 * sc, 0, Math.PI * 2);
+            ctx.stroke();
+            var house = Math.floor((t * 0.15) % 12);
+            for (var mark = 0; mark < 12; mark++) {
+                var ang = mark * (Math.PI * 2 / 12) - Math.PI / 2;
+                var x0 = cx + Math.cos(ang) * 168 * sc;
+                var y0 = cy + Math.sin(ang) * 168 * sc;
+                var x1 = cx + Math.cos(ang) * (mark === house ? 132 : 150) * sc;
+                var y1 = cy + Math.sin(ang) * (mark === house ? 132 : 150) * sc;
+                ctx.strokeStyle = mark === house ? pal.cssSpecular : root.rgbaArr(pal.primary, 0.35);
+                ctx.beginPath();
+                ctx.moveTo(x0, y0);
+                ctx.lineTo(x1, y1);
+                ctx.stroke();
+            }
+            root.strokeEllipse(ctx, cx, cy, 210 * sc, 78 * sc, 0.4 + Math.sin(t * 0.2) * 0.05, 0, Math.PI * 2);
+        } else {
+            ctx.lineWidth = 1.1 * sc;
+            for (var ring = 1; ring <= 6; ring++) {
+                ctx.strokeStyle = root.rgbaArr(pal.primary, 0.10 + (ring % 2) * 0.08);
+                var rx = (70 + ring * 38) * sc;
+                var ry = rx * (0.28 + (ring % 3) * 0.08);
+                var tilt = (ring % 2 === 0 ? 0.4 : -0.55);
+                root.strokeEllipse(ctx, cx, cy, rx, ry, tilt, 0, Math.PI * 2);
+            }
+            var orbit = t * 0.35;
+            ctx.fillStyle = pal.cssSpecular;
+            ctx.fillRect(cx + Math.cos(orbit) * 210 * sc - 3 * sc, cy + Math.sin(orbit) * 90 * sc - 3 * sc, 6 * sc, 6 * sc);
         }
     }
 
@@ -983,7 +1316,7 @@ WallpaperItem {
                     var spkX = W * 0.18 + spkU * (W * 0.78);
                     ctx.fillRect(spkX - 4 * sc, ay - 1.2 * sc, 8 * sc, 2.4 * sc);
                 }
-            } else {
+            } else if (mode === "incognito") {
                 // 2D. FLUENT SILK BLOOM (INCOGNITO / WINDOWS): Batched 16-Segment Liquid-Glass Ribbons (2 strokes total)
                 for (var rPass = 0; rPass < 2; rPass++) {
                     ctx.strokeStyle = rPass === 0 ? pal.pri28 : pal.acc28;
@@ -1010,6 +1343,8 @@ WallpaperItem {
                     }
                     ctx.stroke();
                 }
+            } else {
+                root.paintHermeticScene(ctx, pal, sc, t, mx, my, W, H, centerX, centerY);
             }
 
             // ════════════════════════════════════════════════════════════════
@@ -1727,11 +2062,12 @@ WallpaperItem {
             if (root.cursorActivity > 0.22) {
                 ctx.lineWidth = 1.15 * sc;
                 ctx.strokeStyle = root.cursorActivity > 0.25 ? pal.pri72 : pal.pri36;
-                if (mode === "gold") {
+                var cursorKind = (root.modeProfiles[mode] && root.modeProfiles[mode].cursorKind) || "";
+                if (mode === "gold" || cursorKind === "ring") {
                     ctx.beginPath();
                     ctx.arc(mx, my, (16 + root.cursorActivity * 6) * sc, t * 1.4, t * 1.4 + Math.PI * 1.35);
                     ctx.stroke();
-                } else if (mode === "ghost") {
+                } else if (mode === "ghost" || cursorKind === "diamond") {
                     var dSz = (14 + root.cursorActivity * 5) * sc;
                     ctx.beginPath();
                     ctx.moveTo(mx, my - dSz);
@@ -1743,6 +2079,31 @@ WallpaperItem {
                 } else if (mode === "matrix") {
                     var bSz = 13 * sc;
                     ctx.strokeRect(mx - bSz, my - bSz, bSz * 2, bSz * 2);
+                } else if (cursorKind === "eclipse") {
+                    ctx.beginPath();
+                    ctx.arc(mx, my, 15 * sc, 0.4, Math.PI * 2 - 0.4);
+                    ctx.stroke();
+                } else if (cursorKind === "comet") {
+                    ctx.beginPath();
+                    ctx.moveTo(mx - 22 * sc, my + 8 * sc);
+                    ctx.lineTo(mx, my);
+                    ctx.lineTo(mx - 22 * sc, my - 8 * sc);
+                    ctx.stroke();
+                } else if (cursorKind === "column") {
+                    ctx.beginPath();
+                    ctx.moveTo(mx - 5 * sc, my - 16 * sc);
+                    ctx.lineTo(mx - 5 * sc, my + 16 * sc);
+                    ctx.moveTo(mx + 5 * sc, my - 16 * sc);
+                    ctx.lineTo(mx + 5 * sc, my + 16 * sc);
+                    ctx.stroke();
+                } else if (cursorKind === "cross") {
+                    var cSz = 12 * sc;
+                    ctx.beginPath();
+                    ctx.moveTo(mx - cSz, my);
+                    ctx.lineTo(mx + cSz, my);
+                    ctx.moveTo(mx, my - cSz);
+                    ctx.lineTo(mx, my + cSz);
+                    ctx.stroke();
                 } else {
                     ctx.strokeStyle = root.cursorActivity > 0.25 ? pal.acc56 : pal.acc28;
                     ctx.beginPath();

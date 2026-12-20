@@ -590,7 +590,15 @@
         color: "#0078D4",
         accent: "#38BDF8",
         cursorDesc: "🪟 [WIN11: FLUENT SILK RIPPLE WAVE]"
-      }
+      },
+      orrery: { name: "Astrarium", tag: "ORRERY", title: "Brass planets on a stone night.", glyph: "☉", color: "#D4B06A", accent: "#E8D0A0", bg: 0x100C07, cursorDesc: "☉ [ORRERY: DEGREE RING]" },
+      eclipse: { name: "Black Sun", tag: "ECLIPSE", title: "A silver corona around a dark disk.", glyph: "☾", color: "#C9D2DC", accent: "#9BB4FF", bg: 0x07080C, cursorDesc: "☾ [ECLIPSE: BROKEN RING]" },
+      vault: { name: "Stellar Vault", tag: "VAULT", title: "An indigo chart room with platinum ticks.", glyph: "✦", color: "#8EA2FF", accent: "#D6DBFF", bg: 0x070814, cursorDesc: "✦ [VAULT: SURVEY CROSS]" },
+      marble: { name: "Parian Court", tag: "MARBLE", title: "Warm stone and fluted columns.", glyph: "❖", color: "#E7D7C3", accent: "#B08D57", bg: 0x1A1612, cursorDesc: "❖ [COURT: COLUMN RETICLE]" },
+      comet: { name: "Comet Procession", tag: "COMET", title: "Ice tails across a violet dark.", glyph: "✧", color: "#9FE7FF", accent: "#7A6CFF", bg: 0x05070E, cursorDesc: "✧ [COMET: ICE TAIL]" },
+      temple: { name: "Lunar Temple", tag: "TEMPLE", title: "Moon-silver columns and a lapis pediment.", glyph: "☽", color: "#E7EEF6", accent: "#3D5A99", bg: 0x0A1020, cursorDesc: "☽ [TEMPLE: LAPIS]" },
+      abyss: { name: "Abyssal Nave", tag: "ABYSS", title: "A drowned nave in verdigris.", glyph: "⊕", color: "#3DDC97", accent: "#147A62", bg: 0x03110E, cursorDesc: "⊕ [NAVE: VERDIGRIS]" },
+      zodiac: { name: "Zodiac Armillary", tag: "ZODIAC", title: "Twelve houses on a copper ring.", glyph: "♈", color: "#D4896A", accent: "#F0C2A4", bg: 0x0C1224, cursorDesc: "♈ [HOUSES: COPPER RING]" }
     };
 
     let currentMode = 'gold';
@@ -644,6 +652,14 @@
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
         osc.start(now);
         osc.stop(now + 0.8);
+      } else {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(392, now);
+        osc.frequency.exponentialRampToValueAtTime(523.25, now + 0.18);
+        gain.gain.setValueAtTime(0.22, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+        osc.start(now);
+        osc.stop(now + 0.7);
       }
     }
 
@@ -955,7 +971,8 @@
       cursorCoordDisplay.style.color = char.color;
 
       // Update 3D Object Visibilities & Lighting
-      goldGroup.visible = (mode === 'gold');
+      const classicScene = mode === 'gold' || mode === 'ghost' || mode === 'matrix' || mode === 'incognito';
+      goldGroup.visible = mode === 'gold' || !classicScene;
       ghostGroup.visible = (mode === 'ghost');
       matrixGroup.visible = (mode === 'matrix');
       win11Group.visible = (mode === 'incognito');
@@ -988,6 +1005,14 @@
         cursorLight.color.set(0x38BDF8);
         cursorBeaconMesh.material.color.set(0x38BDF8);
         particleMat.color.set(0x38BDF8);
+      } else if (CHARACTERS[mode]) {
+        const tint = new THREE.Color(CHARACTERS[mode].color);
+        scene.background.set(CHARACTERS[mode].bg || 0x08080B);
+        pointLight1.color.copy(tint);
+        pointLight2.color.set(CHARACTERS[mode].accent);
+        cursorLight.color.copy(tint);
+        cursorBeaconMesh.material.color.copy(tint);
+        particleMat.color.copy(tint);
       }
 
       playModeCue(mode);
@@ -1522,6 +1547,33 @@
       const msg = text || commsInput.value.trim();
       if (!msg) return;
 
+      try {
+        const reality = await fetch("http://127.0.0.1:9989/reality", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: msg })
+        });
+        if (reality.ok) {
+          const picked = await reality.json();
+          if (picked && picked.mode && CHARACTERS[picked.mode]) {
+            setRealityMode(picked.mode, false);
+            const uBubble = document.createElement("div");
+            uBubble.className = "msg-bubble msg-user";
+            uBubble.innerText = msg;
+            commsMessages.appendChild(uBubble);
+            const bBubble = document.createElement("div");
+            bBubble.className = "msg-bubble msg-bot";
+            bBubble.innerText = "Desktop set to " + CHARACTERS[picked.mode].name + " (" + picked.via + ").";
+            commsMessages.appendChild(bBubble);
+            commsInput.value = "";
+            commsMessages.scrollTop = commsMessages.scrollHeight;
+            return;
+          }
+        }
+      } catch (err) {
+        // The cursor daemon is optional. Fall through to the local chat route.
+      }
+
       const uBubble = document.createElement("div");
       uBubble.className = "msg-bubble msg-user";
       uBubble.innerText = msg;
@@ -1608,6 +1660,9 @@
       <button class="quick-chip" data-q="Report sovereign system telemetry.">⚡ Telemetry</button>
       <button class="quick-chip" data-q="Audit security perimeter and breaker.">🛡️ Audit</button>
       <button class="quick-chip" data-q="State the Hermetic reality axiom.">🜄 Axiom</button>
+      <button class="quick-chip" data-q="a lunar temple of silver and lapis">☽ Temple</button>
+      <button class="quick-chip" data-q="brass orrery of planets">☉ Orrery</button>
+      <button class="quick-chip" data-q="black sun corona">☾ Eclipse</button>
       <button class="quick-chip" data-q="Recall synaptic memory clusters.">🧠 Memory</button>
     </div>
 

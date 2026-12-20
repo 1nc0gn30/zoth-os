@@ -11,7 +11,7 @@
 [![Base](https://img.shields.io/badge/Debian%2013-Trixie%20%C2%B7%20Kernel%206.12-D70A53?style=flat-square)](https://www.debian.org)
 [![Desktop](https://img.shields.io/badge/KDE%20Plasma-6.3%20Wayland-1D99F3?style=flat-square)](https://kde.org/plasma-desktop/)
 [![Binaries](https://img.shields.io/badge/Chroot%20CLIs-444%20Binaries-D4AF37?style=flat-square)](#core-cli--daemon-architecture)
-[![Tests](https://img.shields.io/badge/Pytest-146%20Tests-15803D?style=flat-square)](#building--verifying-the-iso)
+[![Tests](https://img.shields.io/badge/Pytest-167%20Passed-15803D?style=flat-square)](#building--verifying-the-iso)
 [![License: MIT](https://img.shields.io/badge/License-MIT-101828?style=flat-square)](LICENSE)
 
 [Website](https://zothos.nullai.tech) &nbsp;&middot;&nbsp; [ISO Releases](https://github.com/NullAITech/zoth-os/releases) &nbsp;&middot;&nbsp; [Zoth Studio](https://zoth.nullai.tech) &nbsp;&middot;&nbsp; [Verify Signatures](docs/VERIFYING.md) &nbsp;&middot;&nbsp; [Security Scope](SECURITY.md)
@@ -24,7 +24,7 @@
   <tr>
     <td align="center" width="25%"><strong>444</strong><br /><sub>Prebuilt Chroot Binaries</sub></td>
     <td align="center" width="25%"><strong>75+</strong><br /><sub>Kali &amp; Parrot Security Tools</sub></td>
-    <td align="center" width="25%"><strong>146</strong><br /><sub>Automated Hygiene Tests</sub></td>
+    <td align="center" width="25%"><strong>167</strong><br /><sub>Automated Hygiene Tests</sub></td>
     <td align="center" width="25%"><strong>x86_64</strong><br /><sub>Hybrid UEFI / BIOS Live ISO</sub></td>
   </tr>
 </table>
@@ -70,6 +70,14 @@
 
 ---
 
+## Hermetic desktop
+
+The interactive wallpaper is `org.zothos.interactive`. Four house realities remain: gold, ghost, matrix, and incognito. Eight more recolor the desktop, the type, the cursor, and a short cue.
+
+`zoth-mode temple` applies Lunar Temple. `zoth-reality ask` takes a sentence. A clear phrase is matched on this machine. A sentence that does not match is offered to Ollama on `127.0.0.1:11434` and must come back as one reality id.
+
+The eight scenes are Astrarium Orrery, Black Sun Eclipse, Stellar Vault, Parian Court, Comet Procession, Lunar Temple, Abyssal Nave, and Zodiac Armillary. The field guide is [docs/HERMETIC_REALITIES.md](docs/HERMETIC_REALITIES.md). The source audit is [docs/PRODUCT_SOURCE_AUDIT.md](docs/PRODUCT_SOURCE_AUDIT.md). The public showcase is [zoth-tech.netlify.app/os](https://zoth-tech.netlify.app/os).
+
 ## Core Capabilities
 
 | Pillar | Stack | Highlights |
@@ -77,8 +85,8 @@
 | **OS Foundation** | **Debian 13 Trixie · Linux 6.12** | Tri-repository APT pinning (Debian 13 + Kali Rolling + Parrot Security), stock KMS/DRM graphics, hybrid UEFI/BIOS Calamares installer with optional LUKS encryption. |
 | **AI Agent Suite** | **AGY · Hermes · Muse · Ollama · Aider** | Pre-wired for local & multi-model autonomous coding agents, Google Colab CLI (`colab`) burst GPUs, and 24/7 off-laptop VPS orchestration via **`zoth-vps`**. |
 | **Secrets & Privacy** | **`zoth-vault` · Ghostmode · Tor** | Local loopback secrets daemon (`127.0.0.1:8787`, Argon2id + ChaCha20-Poly1305), memory-only child process injection, one-touch Tor routing & MAC spoofing. |
-| **Zoth Studio Arsenal** | **86 Tools · 45 Workstations** | Full CLI and loopback daemon parity with [Zoth Studio v2](https://github.com/NullAITech/zoth-studio-v2) (`127.0.0.1:3000`), Neuro-Memory (`:8094`), Vaelor L1 (`:8140`), Swarm (`:8141`), and Memory Vault (`:8161`). |
-| **Companion Edition** | **[ZothOS-Lite v1.2](https://github.com/NullAITech/zothos-lite)** | Tails-style amnesic RAM-only edition with AZOTH `U+2800` Braille agent, Kokoro ONNX voice, `zoth-cot` SHA-256 thought chain, and 75+ CLI tools. |
+| **Zoth Studio Arsenal** | **88 Tools · 45 Workstations** | Full CLI and loopback daemon parity with [Zoth Studio v2](https://github.com/NullAITech/zoth-studio-v2) (`127.0.0.1:3000`), Neuro-Memory (`:8094`), Vaelor L1 (`:8140`), Swarm (`:8141`), and Memory Vault (`:8161`). |
+| **Companion Edition** | **[ZothOS-Lite v1.3](https://github.com/NullAITech/zothos-lite)** | Tails-style amnesic RAM-only edition with AZOTH `U+2800` Braille agent, Kokoro ONNX voice, `zoth-cot` SHA-256 thought chain, and 75+ CLI tools. |
 
 ---
 
@@ -138,7 +146,7 @@ Boot via UEFI, explore the Live Desktop (`toram` supported), or launch **Install
 git clone https://github.com/NullAITech/zoth-os.git
 cd zoth-os
 
-# Run full hygiene, wrapper parity & security test suite (146 tests)
+# Run full hygiene, wrapper parity & security test suite (167 passed, 1 skipped on this tree)
 pytest -q
 bash tools/scan-secrets.sh
 
@@ -158,7 +166,7 @@ zoth-os/
 ├── docs/                  # VERIFYING.md, OPENSSF_BEST_PRACTICES.md, screenshots
 ├── installer/calamares/   # Calamares 24K UEFI/BIOS installer branding & modules
 ├── package-lists/         # Debian 13, Kali Rolling & Parrot Security package manifests
-└── tests/                 # 26 pytest files (146 hygiene, chroot & launcher checks)
+└── tests/                 # 28 pytest files (167 passed, 1 live-daemon skip)
 ```
 
 - **Security & Trust:** [`SECURITY.md`](SECURITY.md) &middot; [`docs/VERIFYING.md`](docs/VERIFYING.md) &middot; [`REPRODUCIBLE_BUILDS.md`](REPRODUCIBLE_BUILDS.md) &middot; [`docs/DUALBOOT_SANDBOX.md`](docs/DUALBOOT_SANDBOX.md)

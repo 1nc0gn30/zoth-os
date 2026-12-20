@@ -123,9 +123,19 @@ DESK_ENTRIES = {
         "Keywords": "security;pentest;kali;parrot;arsenal;toolchain;",
         "MimeType": "application/x-zoth-sec;"
     },
+    "zoth-reality.desktop": {
+        "Name": "Prompt the Desktop",
+        "Comment": "Describe a hermetic reality and apply it across the desktop",
+        "Exec": "/usr/local/bin/zoth-reality ask",
+        "Icon": "zoth-mode",
+        "Terminal": "false",
+        "Categories": "Settings;System;",
+        "Keywords": "reality;wallpaper;prompt;orrery;temple;eclipse;hermetic;",
+        "MimeType": "application/x-zoth-reality;"
+    },
     "zoth-mode.desktop": {
         "Name": "Reality Switcher",
-        "Comment": "Toggle Matrix / Ghost / Win11 Undercover",
+        "Comment": "Toggle Matrix / Ghost / Win11 Undercover and the eight hermetic realities",
         "Exec": "xfce4-terminal -T 'Reality Switcher' -e 'zoth-mode'",
         "Icon": "zoth-mode",
         "Terminal": "false",

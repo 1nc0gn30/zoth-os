@@ -33,14 +33,23 @@ _cached_mode = "gold"
 _cached_mtime = -1.0
 
 def normalize_mode(raw):
-    m = (raw or "").strip().lower()
-    if m in ("ghost", "stealth", "amnesic"):
-        return "ghost"
-    if m in ("matrix", "hacker", "green"):
-        return "matrix"
-    if m in ("incognito", "win11", "windows", "fluent", "undercover"):
-        return "incognito"
-    return "gold"
+    try:
+        lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib")
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        from zothos.hermetic_realities import normalize_mode as catalog_normalize
+        return catalog_normalize(raw)
+    except Exception:
+        m = (raw or "").strip().lower()
+        if m in ("ghost", "stealth", "amnesic", "ghostmode"):
+            return "ghost"
+        if m in ("matrix", "hacker", "green"):
+            return "matrix"
+        if m in ("incognito", "win11", "windows", "fluent", "undercover"):
+            return "incognito"
+        if m in ("orrery", "eclipse", "vault", "marble", "comet", "temple", "abyss", "zodiac"):
+            return m
+        return "gold"
 
 def get_active_mode():
     global _cached_mode, _cached_mtime
@@ -84,8 +93,8 @@ class CursorHTTPHandler(http.server.BaseHTTPRequestHandler):
             host = urllib.parse.urlparse(origin).hostname or ""
         except Exception:
             host = ""
-        if host in ("127.0.0.1", "localhost", "::1") or host.endswith(".zoth"):
-            self.send_header("Access-Control-Allow-Origin", origin)
+        if origin == "null" or host in ("127.0.0.1", "localhost", "::1") or host.endswith(".zoth"):
+            self.send_header("Access-Control-Allow-Origin", origin or "null")
             self.send_header("Vary", "Origin")
 
     def do_GET(self):
@@ -106,6 +115,96 @@ class CursorHTTPHandler(http.server.BaseHTTPRequestHandler):
             pass
         except Exception:
             pass
+
+    def _json(self, code, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self._cors_headers()
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_OPTIONS(self):
+        if not self._guard_host():
+            return
+        self.send_response(204)
+        self._cors_headers()
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        if not self._guard_host():
+            return
+        path = (self.path or "/").split("?", 1)[0]
+        if path not in ("/reality", "/reality/"):
+            self._json(404, {"ok": False, "error": "not-found"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            length = 0
+        if length < 0 or length > 4000:
+            self._json(413, {"ok": False, "error": "too-large"})
+            return
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except Exception:
+            self._json(400, {"ok": False, "error": "bad-json"})
+            return
+        if not isinstance(data, dict):
+            self._json(400, {"ok": False, "error": "bad-json"})
+            return
+        chosen = ""
+        via = "mode"
+        explicit = str(data.get("mode") or "").strip()
+        sentence = str(data.get("prompt") or "").strip()
+        if explicit:
+            chosen = normalize_mode(explicit)
+            if chosen == "gold" and explicit.strip().lower() not in ("gold", "24k", "sanctum", "default", "24k-gold"):
+                chosen = ""
+        elif sentence:
+            try:
+                lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib")
+                if lib not in sys.path:
+                    sys.path.insert(0, lib)
+                from zothos.hermetic_realities import resolve_prompt
+                hit = resolve_prompt(sentence, allow_ollama=True)
+            except Exception:
+                hit = None
+            if hit:
+                chosen = hit["id"]
+                via = hit.get("via") or "keywords"
+        if not chosen:
+            self._json(422, {"ok": False, "error": "no-match"})
+            return
+        try:
+            os.makedirs(os.path.dirname(MODE_FILE), exist_ok=True)
+            with open(MODE_FILE, "w", encoding="utf-8") as handle:
+                handle.write(chosen + "\n")
+        except Exception:
+            self._json(500, {"ok": False, "error": "write-failed"})
+            return
+        global _cached_mtime
+        _cached_mtime = -1.0
+        if os.environ.get("ZOTH_CURSOR_NO_APPLY") != "1":
+            mode_bin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zoth-mode")
+            if os.path.isfile(mode_bin) and os.access(mode_bin, os.X_OK):
+                subprocess.Popen(
+                    [mode_bin, chosen],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+        self._json(200, {"ok": True, "mode": chosen, "via": via})
 
     def log_message(self, format, *args):
         pass

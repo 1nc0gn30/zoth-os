@@ -8,10 +8,10 @@
             }
         ],
         "Category": "Appearance",
-        "Description": "ZOTHOS Sovereign 3D Interactive Reality Engine (Hermetic 24K, Ghostmode Tor Mesh, Matrix P39 Rain, Fluent Silk Bloom)",
+        "Description": "ZOTHOS Sovereign 3D Interactive Reality Engine. Four house realities plus eight hermetic space themes: orrery, eclipse, vault, marble, comet, temple, abyss, and zodiac.",
         "Icon": "preferences-desktop-wallpaper",
         "Id": "org.zothos.interactive",
         "Name": "ZOTHOS 3D Interactive",
-        "Version": "5.0"
+        "Version": "5.1"
     }
 }

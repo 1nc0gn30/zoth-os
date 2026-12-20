@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Prompt the Desktop
+Comment=Describe a hermetic reality and apply it across the desktop
+Exec=/usr/local/bin/zoth-reality ask
+Icon=zoth-mode
+Terminal=false
+Categories=X-Zoth-System;Settings;System;
+Keywords=reality;wallpaper;prompt;orrery;temple;eclipse;hermetic;
+StartupNotify=true
