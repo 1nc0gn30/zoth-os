@@ -86,12 +86,12 @@ REALITIES = (
         "id": "orrery",
         "name": "Astrarium Orrery",
         "scene": "orrery",
-        "cursorKind": "ring",
+        "cursorKind": "armillary",
         "glyph": "☉",
         "blurb": "Brass planets turn on a stone night, with a degree ring that follows the cursor.",
         "label": "ASTRARIUM ORRERY  ·  BRASS PLANETS  ·  DEGREE RING",
         "charTag": "1NC0GN30 // ARMILLARY RIG",
-        "fontUi": "Liberation Serif",
+        "fontUi": "Cinzel",
         "fontMono": "JetBrains Mono",
         "cursorTheme": "Zoth-Azoth-Gold",
         "gtkTheme": "Zoth-Azoth-Gold",
@@ -101,6 +101,8 @@ REALITIES = (
         "sound": "orrery.wav",
         "freqs": [196.0, 294.0, 392.0],
         "wave": "sine",
+        "cueSeconds": 1.6,
+        "motif": [(0.00, 0.08, 196.0), (0.40, 0.08, 196.0), (0.80, 0.08, 247.0), (1.20, 0.22, 392.0)],
         "palette": {
             "bg": "#100C07",
             "surface": "#24180E",
@@ -130,7 +132,7 @@ REALITIES = (
         "blurb": "A dark disk and a silver corona. The cursor is a broken ring of daylight.",
         "label": "BLACK SUN ECLIPSE  ·  SILVER CORONA  ·  OCCULTED DISK",
         "charTag": "1NC0GN30 // CORONA RIG",
-        "fontUi": "DejaVu Serif",
+        "fontUi": "Orbitron",
         "fontMono": "JetBrains Mono",
         "cursorTheme": "Zoth-Hermetic",
         "gtkTheme": "Zoth-Hermetic",
@@ -140,6 +142,8 @@ REALITIES = (
         "sound": "eclipse.wav",
         "freqs": [55.0, 110.0, 1760.0],
         "wave": "sine",
+        "cueSeconds": 1.8,
+        "motif": [(0.00, 0.95, 55.0), (0.55, 0.70, 110.0), (1.15, 0.18, 1760.0)],
         "palette": {
             "bg": "#07080C",
             "surface": "#12141C",
@@ -164,12 +168,12 @@ REALITIES = (
         "id": "vault",
         "name": "Stellar Vault",
         "scene": "vault",
-        "cursorKind": "cross",
+        "cursorKind": "sextant",
         "glyph": "✦",
         "blurb": "An indigo chart room. Platinum ticks, and a cursor that is a surveyor's cross.",
         "label": "STELLAR VAULT  ·  INDIGO CHART  ·  PLATINUM TICKS",
         "charTag": "1NC0GN30 // CHART RIG",
-        "fontUi": "JetBrains Mono",
+        "fontUi": "Orbitron",
         "fontMono": "JetBrains Mono",
         "cursorTheme": "Zoth-Hermetic-Matrix",
         "gtkTheme": "Zoth-Hermetic-Matrix",
@@ -179,6 +183,8 @@ REALITIES = (
         "sound": "vault.wav",
         "freqs": [174.0, 261.0, 349.0],
         "wave": "triangle",
+        "cueSeconds": 1.2,
+        "motif": [(0.00, 0.05, 523.0), (0.14, 0.05, 659.0), (0.28, 0.05, 784.0), (0.42, 0.05, 1046.0), (0.64, 0.22, 1568.0)],
         "palette": {
             "bg": "#070814",
             "surface": "#12142A",
@@ -203,12 +209,12 @@ REALITIES = (
         "id": "marble",
         "name": "Parian Court",
         "scene": "marble",
-        "cursorKind": "column",
+        "cursorKind": "flute",
         "glyph": "❖",
         "blurb": "A night court of warm stone. Fluted columns, oxidized bronze, and a quiet tap.",
         "label": "PARIAN COURT  ·  WARM STONE  ·  FLUTED COLUMNS",
         "charTag": "1NC0GN30 // COURT RIG",
-        "fontUi": "Liberation Serif",
+        "fontUi": "Cormorant Garamond",
         "fontMono": "Liberation Mono",
         "cursorTheme": "Zoth-Azoth-Gold",
         "gtkTheme": "Zoth-Azoth-Gold",
@@ -218,6 +224,8 @@ REALITIES = (
         "sound": "marble.wav",
         "freqs": [220.0, 330.0, 440.0],
         "wave": "sine",
+        "cueSeconds": 2.0,
+        "motif": [(0.04, 1.5, 220.0), (0.18, 1.35, 330.0)],
         "palette": {
             "bg": "#1A1612",
             "surface": "#2A241C",
@@ -247,7 +255,7 @@ REALITIES = (
         "blurb": "Ice tails cross a violet dark. The cursor drags a short comet of its own.",
         "label": "COMET PROCESSION  ·  ICE TAILS  ·  VIOLET DUST",
         "charTag": "1NC0GN30 // PROCESSION RIG",
-        "fontUi": "JetBrains Mono",
+        "fontUi": "Orbitron",
         "fontMono": "JetBrains Mono",
         "cursorTheme": "Zoth-Hermetic",
         "gtkTheme": "Zoth-Hermetic",
@@ -257,6 +265,8 @@ REALITIES = (
         "sound": "comet.wav",
         "freqs": [523.0, 659.0, 784.0],
         "wave": "saw",
+        "cueSeconds": 1.15,
+        "motif": [(0.00, 0.06, 392.0), (0.09, 0.06, 494.0), (0.18, 0.06, 587.0), (0.28, 0.06, 740.0), (0.40, 0.32, 988.0)],
         "palette": {
             "bg": "#05070E",
             "surface": "#101428",
@@ -281,12 +291,12 @@ REALITIES = (
         "id": "temple",
         "name": "Lunar Temple",
         "scene": "temple",
-        "cursorKind": "column",
+        "cursorKind": "pediment",
         "glyph": "☽",
         "blurb": "Moon-silver columns and a lapis pediment. The cue is a single bell.",
         "label": "LUNAR TEMPLE  ·  MOON SILVER  ·  LAPIS PEDIMENT",
         "charTag": "1NC0GN30 // TEMPLE RIG",
-        "fontUi": "Liberation Serif",
+        "fontUi": "Cormorant Garamond",
         "fontMono": "DejaVu Sans Mono",
         "cursorTheme": "Zoth-Azoth-Gold",
         "gtkTheme": "Zoth-Azoth-Gold",
@@ -296,6 +306,8 @@ REALITIES = (
         "sound": "temple.wav",
         "freqs": [392.0, 494.0, 587.0],
         "wave": "sine",
+        "cueSeconds": 2.2,
+        "motif": [(0.00, 0.75, 196.0), (0.90, 0.75, 247.0), (1.60, 0.40, 392.0)],
         "palette": {
             "bg": "#0A1020",
             "surface": "#152038",
@@ -320,12 +332,12 @@ REALITIES = (
         "id": "abyss",
         "name": "Abyssal Nave",
         "scene": "abyss",
-        "cursorKind": "diamond",
+        "cursorKind": "trident",
         "glyph": "⊕",
         "blurb": "A drowned nave in verdigris. Slow bands of water, and a low hull tone.",
         "label": "ABYSSAL NAVE  ·  VERDIGRIS  ·  DROWNED COLUMNS",
         "charTag": "1NC0GN30 // NAVE RIG",
-        "fontUi": "DejaVu Sans Mono",
+        "fontUi": "Orbitron",
         "fontMono": "JetBrains Mono",
         "cursorTheme": "Zoth-Ghost-NullAI",
         "gtkTheme": "Zoth-Ghost-NullAI",
@@ -335,6 +347,8 @@ REALITIES = (
         "sound": "abyss.wav",
         "freqs": [49.0, 73.5, 98.0],
         "wave": "sine",
+        "cueSeconds": 2.4,
+        "motif": [(0.00, 1.7, 49.0), (0.35, 1.5, 61.7), (1.05, 1.1, 41.2)],
         "palette": {
             "bg": "#03110E",
             "surface": "#07201A",
@@ -359,12 +373,12 @@ REALITIES = (
         "id": "zodiac",
         "name": "Zodiac Armillary",
         "scene": "zodiac",
-        "cursorKind": "ring",
+        "cursorKind": "houses",
         "glyph": "♈",
         "blurb": "Twelve houses on a copper ring, turning over a navy sky.",
         "label": "ZODIAC ARMILLARY  ·  TWELVE HOUSES  ·  COPPER RING",
         "charTag": "1NC0GN30 // HOUSE RIG",
-        "fontUi": "DejaVu Serif",
+        "fontUi": "Cinzel",
         "fontMono": "JetBrains Mono",
         "cursorTheme": "Zoth-Azoth-Gold",
         "gtkTheme": "Zoth-Azoth-Gold",
@@ -374,6 +388,8 @@ REALITIES = (
         "sound": "zodiac.wav",
         "freqs": [247.0, 311.0, 370.0],
         "wave": "triangle",
+        "cueSeconds": 1.5,
+        "motif": [(0.00, 0.05, 311.0), (0.12, 0.05, 311.0), (0.24, 0.05, 311.0), (0.48, 0.05, 370.0), (0.60, 0.05, 370.0), (0.72, 0.05, 370.0), (0.96, 0.05, 440.0), (1.08, 0.05, 440.0), (1.20, 0.14, 587.0)],
         "palette": {
             "bg": "#0C1224",
             "surface": "#1A140E",
@@ -678,6 +694,11 @@ def _sample(wave_name: str, phase: float) -> float:
 
 
 def write_cue(path: Path, freqs: list[float], wave_name: str, seconds: float = 0.7) -> None:
+    notes = [(0.0, seconds, freq) for freq in freqs]
+    write_pattern(path, notes, wave_name, seconds)
+
+
+def write_pattern(path: Path, notes: list[tuple], wave_name: str, seconds: float) -> None:
     rate = 22050
     frames = int(rate * seconds)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -688,11 +709,14 @@ def write_cue(path: Path, freqs: list[float], wave_name: str, seconds: float = 0
         chunk = bytearray()
         for i in range(frames):
             t = i / rate
-            env = math.exp(-3.2 * t)
             sample = 0.0
-            for idx, freq in enumerate(freqs):
-                sample += _sample(wave_name, 2 * math.pi * freq * t) / (idx + 1.6)
-            sample = max(-1.0, min(1.0, sample * 0.22 * env))
+            for start, dur, freq in notes:
+                if t < start or t >= start + dur or dur <= 0:
+                    continue
+                local = (t - start) / dur
+                env = math.sin(math.pi * min(1.0, max(0.0, local)))
+                sample += _sample(wave_name, 2 * math.pi * freq * (t - start)) * env
+            sample = max(-1.0, min(1.0, sample * 0.28))
             chunk += struct.pack("<h", int(sample * 32767))
         handle.writeframes(bytes(chunk))
 
@@ -701,7 +725,11 @@ def write_cues(directory: Path) -> list[Path]:
     written = []
     for item in REALITIES:
         path = directory / item["sound"]
-        write_cue(path, item["freqs"], item["wave"])
+        motif = item.get("motif")
+        if motif:
+            write_pattern(path, motif, item["wave"], float(item.get("cueSeconds") or 1.6))
+        else:
+            write_cue(path, item["freqs"], item["wave"])
         written.append(path)
     return written
 

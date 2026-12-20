@@ -74,9 +74,9 @@
 
 The interactive wallpaper is `org.zothos.interactive`. Four house realities remain: gold, ghost, matrix, and incognito. Eight more recolor the desktop, the type, the cursor, and a short cue.
 
-`zoth-mode temple` applies Lunar Temple. `zoth-reality ask` takes a sentence. A clear phrase is matched on this machine. A sentence that does not match is offered to Ollama on `127.0.0.1:11434` and must come back as one reality id.
+`zoth-mode temple` applies Lunar Temple. The wallpaper Ask plate, and `zoth-reality ask`, take a sentence. A clear phrase is matched on this machine. A sentence that does not match is offered to Ollama on `127.0.0.1:11434` and must come back as one reality id.
 
-The eight scenes are Astrarium Orrery, Black Sun Eclipse, Stellar Vault, Parian Court, Comet Procession, Lunar Temple, Abyssal Nave, and Zodiac Armillary. The field guide is [docs/HERMETIC_REALITIES.md](docs/HERMETIC_REALITIES.md). The source audit is [docs/PRODUCT_SOURCE_AUDIT.md](docs/PRODUCT_SOURCE_AUDIT.md). The public showcase is [zoth-tech.netlify.app/os](https://zoth-tech.netlify.app/os).
+The eight scenes are an orrery on a stone plinth, a black-sun eclipse, a vaulted star chart, a marble colonnade, a comet procession, a lunar temple, a drowned nave, and a zodiac chamber. Interface type is Cinzel, Cormorant Garamond, or Orbitron. Each reality draws its own cursor and plays its own rhythm. The field guide is [docs/HERMETIC_REALITIES.md](docs/HERMETIC_REALITIES.md). The source audit is [docs/PRODUCT_SOURCE_AUDIT.md](docs/PRODUCT_SOURCE_AUDIT.md). The public showcase is [zoth-tech.netlify.app/os](https://zoth-tech.netlify.app/os).
 
 ## Core Capabilities
 

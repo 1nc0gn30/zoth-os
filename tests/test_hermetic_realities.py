@@ -1,6 +1,7 @@
 """Hermetic desktop realities: catalog, prompt matcher, wallpaper, and cue files."""
 
 from pathlib import Path
+import hashlib
 import json
 import os
 import subprocess
@@ -37,12 +38,23 @@ def test_catalog_has_eight_distinct_realities():
     scenes = {item["scene"] for item in REALITIES}
     assert scenes == set(EXPECTED)
     kinds = {item["cursorKind"] for item in REALITIES}
-    assert {"ring", "eclipse", "cross", "column", "comet", "diamond"} <= kinds
+    assert kinds == {
+        "armillary", "eclipse", "sextant", "flute",
+        "comet", "pediment", "trident", "houses",
+    }
     fonts = {item["fontUi"] for item in REALITIES}
-    assert len(fonts) >= 3
+    assert fonts == {"Cinzel", "Cormorant Garamond", "Orbitron"}
     on_disk = json.loads(CATALOG.read_text(encoding="utf-8"))
     assert [row["id"] for row in on_disk["realities"]] == list(EXPECTED)
+    assert [row["fontUi"] for row in on_disk["realities"]] == [item["fontUi"] for item in REALITIES]
+    assert [row["cursorKind"] for row in on_disk["realities"]] == [item["cursorKind"] for item in REALITIES]
     assert on_disk["schema"] == catalog_document()["schema"]
+    font_dir = CHROOT / "usr/share/fonts/truetype/zothos"
+    for face in ("Cinzel.ttf", "CormorantGaramond.ttf", "Orbitron.ttf", "OFL.txt"):
+        assert (font_dir / face).is_file()
+    notice = (font_dir / "OFL.txt").read_text(encoding="utf-8")
+    assert "Cinzel" in notice and "Cormorant" in notice
+    assert 'Reserved Font Name: "Orbitron"' in notice
 
 
 @pytest.mark.parametrize(
@@ -84,10 +96,16 @@ def test_wallpaper_and_switcher_name_every_reality():
     mode = MODE.read_text(encoding="utf-8")
     daemon = DAEMON.read_text(encoding="utf-8")
     assert "function paintHermeticScene" in qml
+    assert "id: askPlate" in qml
+    assert "submitRealityPrompt" in qml
+    assert "http://127.0.0.1:9989/reality" in qml
     assert "do_POST" in daemon
     assert "/reality" in daemon
+    assert '"name": name' in daemon
+    digests = set()
     for item in REALITIES:
         assert f'"{item["id"]}"' in qml
+        assert f'cursorKind: "{item["cursorKind"]}"' in qml
         assert f'primary: [{", ".join(str(c) for c in item["palette"]["nebulaA"])}]' in qml
         assert item["id"] in mode
         scheme = SCHEMES / f"{item['scheme']}.colors"
@@ -97,7 +115,11 @@ def test_wallpaper_and_switcher_name_every_reality():
         with wave.open(str(cue)) as handle:
             assert handle.getnchannels() == 1
             assert handle.getframerate() == 22050
-            assert handle.getnframes() > 1000
+            frames = handle.getnframes()
+            assert frames > 1000
+            assert abs(frames / handle.getframerate() - item["cueSeconds"]) < 0.05
+            digests.add(hashlib.sha256(handle.readframes(frames)).hexdigest())
+    assert len(digests) == len(EXPECTED)
 
 
 def test_mode_script_applies_a_reality_without_touching_the_live_desktop(tmp_path):

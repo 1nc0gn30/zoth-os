@@ -25,7 +25,7 @@ The README count that said 146 tests was behind the suite. It now says 167 passe
 
 Release `v3.4.0` on `NullAITech/zoth-os` has checksums, the join script, the upgrade script, and two SBOMs. It does not contain `zothos-3.4-amd64.iso`. The image is still built with `sudo bash build/build-iso.sh`.
 
-The interactive desktop work is in [HERMETIC_REALITIES.md](HERMETIC_REALITIES.md). The wallpaper was not opened in a Plasma session during this audit. Shell syntax of `zoth-mode` and `zoth-live-wallpaper` was checked with `bash -n`. The reality command was checked with `python3 -m py_compile`.
+The interactive desktop work is in [HERMETIC_REALITIES.md](HERMETIC_REALITIES.md). A follow-up the same day enlarged the eight scenes so they read as rooms around the relic: an orrery on a plinth, an eclipse over standing stones, a vaulted observatory, a marble colonnade, a comet hall, a lunar temple, a drowned nave, and a zodiac ring. Interface type is Cinzel, Cormorant Garamond, or Orbitron, under `usr/share/fonts/truetype/zothos/`, with the SIL Open Font License notice. Orbitron keeps its reserved name. Each reality draws its own cursor and plays its own rhythm. The wallpaper Ask plate posts a sentence to `127.0.0.1:9989/reality`. The scenes were checked with an offscreen drawing. They were not opened in a Plasma session. Shell syntax of `zoth-mode` and `zoth-live-wallpaper` was checked with `bash -n` before this follow-up. The reality command was checked with `python3 -m py_compile`. The suite after the follow-up is still 167 passed, 1 skipped.
 
 ## Zoth Studio
 
@@ -61,7 +61,7 @@ The four product hosts `zoth.nullai.tech`, `zothos.nullai.tech`, `zothos-lite.nu
 
 ## Still open
 
-- The new wallpaper scenes were not watched on a live Plasma desktop.
+- The wallpaper scenes were drawn offscreen and were not opened in a live Plasma session.
 - `/usr/local/bin/zoth-cursor-daemon` on this machine was not replaced, so a prompt from the installed daemon will not know the new realities until that binary is installed from this tree.
 - `NullAITech/zothos-lite` is behind `1nc0gn30/zothos-lite` because the push is forbidden for this account.
 - The v3.4.0 GitHub release still has no ISO binary.

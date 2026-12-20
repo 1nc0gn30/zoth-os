@@ -204,7 +204,18 @@ class CursorHTTPHandler(http.server.BaseHTTPRequestHandler):
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
                 )
-        self._json(200, {"ok": True, "mode": chosen, "via": via})
+        name = chosen
+        try:
+            lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib")
+            if lib not in sys.path:
+                sys.path.insert(0, lib)
+            from zothos.hermetic_realities import by_id
+            item = by_id(chosen)
+            if item:
+                name = item["name"]
+        except Exception:
+            name = chosen
+        self._json(200, {"ok": True, "mode": chosen, "name": name, "via": via})
 
     def log_message(self, format, *args):
         pass
