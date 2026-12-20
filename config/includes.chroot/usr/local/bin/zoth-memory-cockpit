@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE="http://127.0.0.1:9997"
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+  -h|--help|help)
+    cat <<'EOF'
+zoth-memory-cockpit — Unified Neuro-Memory STDP (:8094) + Chronicle Vault (:8161) CLI
+Usage:
+  zoth-memory-cockpit status                 Show health & live dual-hemisphere counts
+  zoth-memory-cockpit recall "<query>"       Run parallel Neuro-Memory + Chronicle recall
+  zoth-memory-cockpit store "<text>" [cat]   Store an engram into Neuro-Memory STDP
+  zoth-memory-cockpit open                   Print local & Tailnet URLs
+EOF
+    ;;
+  status|--json)
+    curl -s "$BASE/api/health"
+    echo ""
+    ;;
+  recall)
+    q="${1:-}"
+    if [ -z "$q" ]; then echo "Usage: zoth-memory-cockpit recall \"<query>\"" >&2; exit 2; fi
+    curl -s -X POST -H "Content-Type: application/json" \
+      -d "$(python3 -c 'import json,sys; print(json.dumps({"query": sys.argv[1], "limit": 6}))' "$q")" \
+      "$BASE/api/unified-recall"
+    echo ""
+    ;;
+  store)
+    txt="${1:-}"
+    cat="${2:-insight}"
+    if [ -z "$txt" ]; then echo "Usage: zoth-memory-cockpit store \"<text>\" [category]" >&2; exit 2; fi
+    curl -s -X POST -H "Content-Type: application/json" \
+      -d "$(python3 -c 'import json,sys; print(json.dumps({"text": sys.argv[1], "category": sys.argv[2]}))' "$txt" "$cat")" \
+      "$BASE/api/neuro/store"
+    echo ""
+    ;;
+  open)
+    echo "Local:   http://127.0.0.1:9997/"
+    echo "Tailnet: https://zothos.tailb0828c.ts.net:9997/"
+    ;;
+  *)
+    echo "Unknown command: $cmd (try --help)" >&2
+    exit 2
+    ;;
+esac

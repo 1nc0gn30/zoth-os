@@ -233,14 +233,77 @@
       font-size: 12px;
       color: var(--muted);
     }
+    .zoth-return-bar {
+      background: #08080B;
+      color: #F3F4F6;
+      border-bottom: 1px solid rgba(212, 175, 55, 0.32);
+      padding: 8px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .zoth-return-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: #F3F4F6;
+      text-decoration: none;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .zoth-return-ctx {
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(212, 175, 55, 0.14);
+      border: 1px solid rgba(212, 175, 55, 0.35);
+      color: #F5E6AB;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .zoth-return-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .zoth-return-link {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+    }
+    .zoth-return-link--primary { background: #D4AF37; color: #08080B; }
+    .zoth-return-link--ghost { background: rgba(255,255,255,0.06); color: #F3F4F6; border: 1px solid rgba(255,255,255,0.16); }
     @media (max-width: 640px) {
       .support-bar { justify-content: center; text-align: center; }
+      .zoth-return-bar { justify-content: center; }
       .hero { padding: 16px; }
       .panel { padding: 14px; }
     }
   </style>
 </head>
 <body>
+  <nav class="zoth-return-bar" aria-label="Zoth by NullAI Product Navigation">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <a class="zoth-return-brand" href="https://zoth.tech" target="_blank" rel="noopener noreferrer">
+        <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" role="img" aria-label="Zoth" viewBox="0 0 100 100"><title>Zoth</title><path fill="#D4AF37" d="M20 6H69L46 27H2ZM77 6H98V25L23 94H2V75ZM54 73H98L80 94H31Z"/></svg>
+        <span>Zoth</span>
+      </a>
+      <span class="zoth-return-ctx">Workstation · ZothOS</span>
+      <a href="https://nullai.tech" target="_blank" rel="noopener noreferrer" style="color:#9CA3AF;text-decoration:none;font-size:11px;">by NullAI · nullai.sns</a>
+    </div>
+    <div class="zoth-return-actions">
+      <a class="zoth-return-link zoth-return-link--primary" href="https://zoth.tech/app" target="_blank" rel="noopener noreferrer">Open Zoth</a>
+      <a class="zoth-return-link zoth-return-link--ghost" href="https://zoth.tech/get" target="_blank" rel="noopener noreferrer">Get Zoth</a>
+    </div>
+  </nav>
   <div id="zoth-coffee-support-bar" class="support-bar">
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <span style="padding:5px 10px;border-radius:6px;background:#065F46;color:#FFFFFF;font-weight:800;">✦ 100% FREE &amp; OPEN ACCESS · ZERO PAYWALLS</span>

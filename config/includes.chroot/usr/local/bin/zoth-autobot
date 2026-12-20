@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Zoth AutoBot — Context-Window Autonomous Bot Governor CLI (v4.0.0)
+# Zoth AutoBot — Context-Window Autonomous Bot Governor CLI (v4.3.0)
 REPO_DIR=""
 for candidate in \
   "$HOME/NullAITech/zoth-autobot" \
@@ -60,7 +60,7 @@ case "$cmd" in
     ;;
   --help|-h|help)
     cat <<EOF
-zoth-autobot — Context-Window Autonomous Bot Governor CLI (v4.0.0, :${PORT})
+zoth-autobot — Context-Window Autonomous Bot Governor CLI (v4.3.0, :${PORT})
 
 Usage:
   zoth-autobot open                                   Start daemon if needed and open Control Surface
@@ -99,7 +99,11 @@ Delegated CLI Commands (supports --local, --json, --table, and --url <base>):
   zoth-autobot bot-detail <bot_id>                    Inspect bot git commits, touched files, media & linked sessions
   zoth-autobot bot-delete <bot_id> [--hard]           Soft-delete bot to Trash (or permanently purge with --hard)
   zoth-autobot bot-restore <bot_id>                   Restore a soft-deleted bot from Trash & re-sync to Bot OS
+  zoth-autobot bot-export <bot_id> [md|json] [--out FILE]  Export a single bot bundle as Markdown or portable JSON
+  zoth-autobot bot-clone <bot_id> --name NAME [--cwd PATH] Clone an existing specialist bot into a new slug/workspace
   zoth-autobot bot-activity [--action A] [--table]    Show bot lifecycle & routing activity feed
+  zoth-autobot openapi [--out FILE] [--table]         Emit zero-dependency OpenAPI 3.1.0 REST specification
+  zoth-autobot showcase [--table] [--open]            List standalone /showcase routes & media assets (or open UI)
   zoth-autobot watch [--interval S] [--count N]       Live terminal monitor with aligned bars & transition updates
 EOF
     ;;
